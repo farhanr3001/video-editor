@@ -68,9 +68,13 @@ class HangWatchdog:
                         self._write('EVENT LOOP RECOVERED');self.reported=False;self.deadline=0.
                     # Only this guard thread arms/cancels the C watchdog. Qt's
                     # heartbeat never waits for a watchdog thread or writes files.
-                    if self.owns_fault_handler and self.last_beat>self.armed_beat and now>=self.deadline-self.timeout*.6:
-                        faulthandler.dump_traceback_later(self.timeout,repeat=False,file=self.file)
-                        self.armed_beat=self.last_beat;self.deadline=now+self.timeout
+                    # CPython 3.10's C watchdog reads frames without the GIL and
+                    # can corrupt running Python code. It must fire only after
+                    # this guard's own (GIL-holding) report had its chance, i.e.
+                    # when a native call is holding the GIL.
+                    if self.owns_fault_handler and self.last_beat>self.armed_beat and now>=self.deadline-self.timeout*1.3:
+                        faulthandler.dump_traceback_later(self.timeout*1.7,repeat=False,file=self.file)
+                        self.armed_beat=self.last_beat;self.deadline=now+self.timeout*1.7
                 self.stop_event.wait(self.interval)
         except Exception:
             logging.exception('Crash diagnostic guard failed')

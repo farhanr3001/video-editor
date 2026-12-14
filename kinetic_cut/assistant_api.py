@@ -730,7 +730,7 @@ class EditorAPI:
                 "link_captions":"caption_ids, unlink: make captions follow the audio playing under them, or stop. Setting a caption start or end directly also unlinks it",
                 "create_compound":"ids, caption_ids, name, linked (default true): nests the clips and their linked captions; details return media_id and clip_ids",
                 "rename_compound":"id (compound clip or media ID), name",
-                
+
                 'duplicate_track/delete_track':'track','move_track':'track, direction: -1|1','split':'ids, at, linked (default true)',
                 'trim':'ids, delta, edge: left|right','link':'ids, unlink','insert_media':'ids (media pool IDs), start, track',
                 'insert_clip':'media_id, track, start, duration, in_point, role, gain_db, effects, crop, transform; with_audio (video media only) also adds its linked source_audio clip on audio_track (default first unlocked audio track, optional audio_id)',
