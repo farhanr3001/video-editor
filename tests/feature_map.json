@@ -1,0 +1,94 @@
+{
+ "Captions and subtitles": {
+  "app": ["caption_alignment", "caption_chunks", "caption_emoji_diagnostics", "caption_emojis", "caption_emphasis", "caption_followup_diagnostics", "caption_fonts", "caption_generation_diagnostics", "caption_gestures", "caption_highlights", "caption_links", "caption_names", "caption_presets", "caption_process", "caption_progress", "caption_quality", "caption_runtime", "caption_style_diagnostics", "caption_style_dialog", "caption_templates", "caption_trim", "caption_words", "captions", "curse_words", "profanity", "subtitle_diagnostics", "subtitle_render", "transcript_ui", "transcripts", "word_highlight", "word_list"],
+  "tests": ["test_bins_timeline_caption", "test_caption_chunks", "test_caption_emojis", "test_caption_followup", "test_caption_generation", "test_caption_links", "test_caption_names", "test_caption_preview", "test_caption_project_scope", "test_caption_styles", "test_edit_assistance_ui", "test_mixed_subtitle_move", "test_new_edit_actions", "test_subtitle_editing", "test_timeline_caption_polish"]
+ },
+ "Silence and curse-word cuts": {
+  "app": ["curse_words", "profanity", "silence", "word_list"],
+  "tests": ["test_new_edit_actions", "test_silence"]
+ },
+ "Speech and captions models": {
+  "app": ["caption_generation_diagnostics", "caption_runtime", "component_ui", "feature_packs", "offline_speech"],
+  "tests": ["test_cache_dialogs", "test_help_and_offline_speech", "test_phone_connect", "test_speech_download", "test_speech_models"]
+ },
+ "Text to speech": {
+  "app": ["tts", "tts_availability", "tts_dialog", "tts_dialogue_dialog", "tts_provider_diagnostics", "tts_stability_diagnostics", "voice_effects", "voice_ui"],
+  "tests": ["test_crash_recovery_and_tts", "test_help_and_offline_speech", "test_tts_availability", "test_tts_cancellation", "test_voice_effects"]
+ },
+ "Audio, vocals and waveforms": {
+  "app": ["audio_actions", "audio_continuity", "audio_cut_diagnostics", "audio_levels", "audio_output", "sound_picker", "vocal_component", "vocal_ui", "waveform_diagnostics", "waveforms"],
+  "tests": ["test_audio_continuity", "test_audio_cut_playback", "test_audio_output", "test_audio_preview_cache", "test_audio_project_safety", "test_audio_start", "test_compound_waveforms", "test_linked_audio_inspector", "test_playback_cache", "test_project_raster_jobs", "test_vocal_only", "test_waveform_exit", "test_waveforms"]
+ },
+ "AI enhance": {
+  "app": ["enhance", "enhance_compare", "enhance_component", "enhance_diagnostics", "enhance_preview", "enhance_preview_check", "enhance_process", "enhance_storage", "enhance_ui"],
+  "tests": ["test_ai_enhance", "test_enhance_preview", "test_enhance_process", "test_enhance_storage"]
+ },
+ "Object tracking": {
+  "app": ["object_tracking", "tracking_appearance", "tracking_clock", "tracking_design", "tracking_diagnostics", "tracking_dialog", "tracking_effect", "tracking_gizmo", "tracking_markers", "tracking_timeline", "tracking_ui", "tracking_workspace", "tracking_workspace_ui"],
+  "tests": ["test_object_tracking", "test_tracking_assistant", "test_tracking_effect", "test_tracking_ui"]
+ },
+ "Face effects and masks": {
+  "app": ["ar_face_filters", "chroma", "chroma_dialog", "custom_face", "custom_face_dialog", "face_accessories", "image_cache", "matte", "vision_component", "vision_effects", "vision_ui"],
+  "tests": ["test_custom_face", "test_face_filter_categories", "test_image_cache", "test_new_edit_actions", "test_vision_and_render"]
+ },
+ "Effects and colour": {
+  "app": ["blur_filter", "blur_policy", "colour_grade", "colour_grade_diagnostics", "colour_grade_dialog", "creative_diagnostics", "creative_effects", "creative_ui", "effects", "effects_browser", "effects_interaction_diagnostics", "effects_library", "effects_library_diagnostics", "finishing_effects", "vfx_timing_dialog", "visual_fx", "word_highlight"],
+  "tests": ["test_blur_filter", "test_blur_ui", "test_colour_grade", "test_creative_effects", "test_effect_export_stream", "test_effect_new_layer_drop", "test_effects_category_persistence", "test_effects_library", "test_finishing_effects", "test_visual_fx"]
+ },
+ "Transitions": {
+  "app": ["animated_transitions", "gpu_transition_stage", "legacy_transition_gpu", "transition_diagnostics", "transition_export", "transitions"],
+  "tests": ["test_animated_transitions", "test_extra_transitions", "test_last_track_reset", "test_split_fades", "test_transitions"]
+ },
+ "Motion graphics": {
+  "app": ["easing", "easing_graph", "emoji", "graphics", "motion", "motion_assets", "motion_assets_ui", "motion_audio", "motion_audio_ui", "motion_controls", "motion_diagnostics", "motion_editing", "motion_editor", "motion_export_stream", "motion_frame", "motion_fx", "motion_geometry", "motion_gpu", "motion_gpu_render", "motion_preset_controls", "motion_presets", "motion_preview", "motion_qol_diagnostics", "motion_shadow", "motion_svg", "motion_templates", "motion_text", "motion_timeline", "motion_video", "motion_workbench_diagnostics", "native_animation"],
+  "tests": ["test_graphics", "test_motion_assets", "test_motion_editor_qol", "test_motion_export_stream", "test_motion_fx", "test_motion_gpu", "test_motion_graphics", "test_motion_templates", "test_motion_ui_design", "test_motion_workbench", "test_native_editing_followup"]
+ },
+ "Titles, headlines and images": {
+  "app": ["attached_image", "attached_image_ui", "headline", "headline_diagnostics", "image_picker", "title_fades", "visuals"],
+  "tests": ["test_attached_image", "test_headline_controls", "test_headline_transforms", "test_title_delivery"]
+ },
+ "Keyframes, crop and layout": {
+  "app": ["attributes", "auto_layout", "keyframe_diagnostics", "keyframe_editor", "keyframes", "monitor_control", "safe_zone", "speed_presets", "speed_preview_diagnostics", "video_preset_diagnostics", "video_presets"],
+  "tests": ["test_auto_layout", "test_keyframes", "test_preview_center_guide", "test_preview_handle_feedback", "test_safe_zone", "test_video_presets"]
+ },
+ "Compounds and timelines": {
+  "app": ["compound_diagnostics", "compound_live", "compound_ui", "compounds", "project_timelines", "timeline_sessions"],
+  "tests": ["test_compound_live", "test_compound_waveforms", "test_compounds_performance", "test_many_timelines", "test_project_timelines", "test_timeline_sessions"]
+ },
+ "Timeline editing": {
+  "app": ["bulk_edits", "clipboard", "controls", "editing", "editing_diagnostics", "editing_followup_diagnostics", "gpu_timeline", "gpu_timeline_chrome", "gpu_timeline_controls", "mixed_move", "quick_surface", "range_edit", "ripple_delete", "selection_scroll", "small_controls", "timeline", "timeline_actions", "timeline_bottom", "timeline_diagnostics", "timeline_gestures", "timeline_renderer", "timeline_retime_control", "timeline_sessions", "timeline_style", "timeline_workspace"],
+  "tests": ["test_batch_edit_safety", "test_blade_snap", "test_bottom_timeline", "test_bulk_edits", "test_editor_refinements", "test_gpu_peak_refresh", "test_hidden_layers", "test_mixed_subtitle_move", "test_oct3_editing", "test_playhead_handle", "test_range_edit", "test_ripple_delete", "test_selection_scroll", "test_sept8_workflow", "test_small_controls", "test_timeline_caption_polish", "test_timeline_editing", "test_timeline_gestures", "test_timeline_interaction_performance", "test_timeline_partial_paint", "test_timeline_renderer", "test_timeline_sessions", "test_timeline_text_focus", "test_timeline_workspace", "test_ui_followup"]
+ },
+ "Media pool and library": {
+  "app": ["binclips", "downloader_dialog", "effects_browser", "effects_library", "effects_library_diagnostics", "external_drop", "media", "media_insert", "media_source", "missing_diagnostics", "missing_media", "missing_media_ui", "pool_diagnostics", "pool_removal", "pool_tools", "watch_diagnostics", "watch_folders", "workspace_library"],
+  "tests": ["test_bins_timeline_caption", "test_downloader_dialog", "test_edit_assistance_ui", "test_media_insert_marks", "test_missing_media", "test_pool_monitor_polish", "test_pool_removal_ui", "test_preview_bins_drag", "test_proxy_cancellation", "test_thumbnail_files", "test_thumbnail_recovery", "test_watch_folders", "test_workspace_library"]
+ },
+ "Playback and preview": {
+  "app": ["cut_diagnostics", "cut_preview_diagnostics", "gpu_preview", "gpu_preview_process", "native_engine", "playback_config", "playback_diagnostics", "playback_diagnostics_ui", "preview_compositor", "preview_controls_diagnostics", "preview_process", "preview_quality", "preview_raster", "preview_sampling_diagnostics", "qt_native", "remote_preview", "review_frames", "runtime_index", "transport", "video_worker", "widgets"],
+  "tests": ["test_av1_preview", "test_gpu_interaction_regressions", "test_gpu_preview_process", "test_gpu_surfaces", "test_inspector_indexing", "test_layered_playback", "test_live_scrubbing", "test_native_video_priming", "test_playback_cache", "test_playback_scheduling", "test_preview_bins_drag", "test_preview_center_guide", "test_preview_handle_feedback", "test_preview_sampling", "test_preview_seek_gate", "test_range_edit", "test_renderer_shutdown", "test_runtime_index", "test_viewer_width_fit", "test_worker_preview"]
+ },
+ "Export and render": {
+  "app": ["export_geometry", "export_overlay_schedule", "export_preview_source", "export_process", "exporter", "gpu_export", "gpu_export_decode", "gpu_export_diagnostics", "gpu_retime", "output_swap", "render_batches", "render_history", "render_queue", "rendergraph", "taskbar"],
+  "tests": ["test_effect_export_stream", "test_export_geometry", "test_export_overlay_schedule", "test_export_overlay_stream", "test_export_workflow", "test_gpu_export", "test_gpu_retime", "test_gta_regressions", "test_nle", "test_output_swap", "test_render_history", "test_renderer_shutdown", "test_title_delivery", "test_vision_and_render"]
+ },
+ "Claude / MCP control": {
+  "app": ["assistant", "assistant_api", "assistant_client", "assistant_diagnostics", "assistant_server", "edit_assistance_diagnostics", "edit_review", "mcp_bridge", "source_analysis", "ui_capture"],
+  "tests": ["test_assistant", "test_assistant_port", "test_claude_mcp", "test_edit_assistance", "test_edit_assistance_ui", "test_mcp_improvements", "test_source_analysis"]
+ },
+ "Projects, recovery and history": {
+  "app": ["application_repair", "background_persistence", "cache_manager", "close_diagnostics", "close_guard", "model", "project_manager", "project_safety", "project_settings", "project_timelines", "recovery_store", "recovery_ui", "uninstall_data", "verified_download"],
+  "tests": ["test_background_persistence", "test_cache_manager", "test_close_guard", "test_core", "test_crash_recovery_and_tts", "test_file_menu_exit", "test_history_safety", "test_project_raster_jobs", "test_project_timelines", "test_recovery_store", "test_repair_and_channels", "test_state_stress", "test_verified_download"]
+ },
+ "App window, themes and settings": {
+  "app": ["__init__", "config", "help_ui", "icons", "properties", "settings_dialog", "startup", "startup_window_diagnostics", "theme", "theme_diagnostics", "theme_dialog", "theme_widgets", "ui", "version", "window_audit", "workspace", "workspace_library"],
+  "tests": ["test_current_followup", "test_interaction_trace", "test_professional_polish", "test_settings_dialog", "test_startup_windows", "test_theme_and_ui", "test_theme_contrast", "test_ui_followup", "test_ui_themes"]
+ },
+ "Install and updates": {
+  "app": ["application_repair", "uninstall_data", "update_files", "update_helper", "update_menu_diagnostics", "update_ui", "updates", "verified_download", "version"],
+  "tests": ["test_ci_tools", "test_distribution", "test_feature_map", "test_incremental_updates", "test_phone_backends", "test_release_evidence", "test_release_publish", "test_repair_and_channels", "test_update_locking", "test_update_menu_ui", "test_verified_download"]
+ },
+ "Background jobs, logs and crashes": {
+  "app": ["activity_log", "crash_logging", "diagnostics", "dialog_jobs", "editing_diagnostics", "freeze_interaction_diagnostics", "gpu_diagnostics", "interaction_diagnostics", "interaction_trace", "performance_diagnostics", "phone_removal_diagnostics", "pool_diagnostics", "process", "qt_threads", "reliability_diagnostics", "stability_diagnostics"],
+  "tests": ["test_activity_log", "test_async_feature_safety", "test_crash_logging", "test_dialog_jobs", "test_interaction_trace", "test_qt_threads", "test_stability_jobs", "test_worker_lifecycle"]
+ }
+}

@@ -14,7 +14,6 @@ from kinetic_cut.transitions import (
     TRANSITION_ICONS,
     TRANSITION_DESCRIPTIONS,
     XFADE_MAP,
-    xfade_name,
     apply_easing,
     default_transition_properties,
     composite_transition,
@@ -51,7 +50,6 @@ class TestTransitionsCatalog(unittest.TestCase):
             self.assertIn(name, TRANSITION_DESCRIPTIONS)
             if name not in paired:
                 self.assertIn(name, XFADE_MAP)
-                self.assertTrue(bool(xfade_name(name)))
             else:self.assertNotIn(name,XFADE_MAP,'Paired transitions must never export as a substitute fade')
 
     def test_effects_catalog_registration(self):
@@ -215,14 +213,16 @@ class TestCompositingEngine(unittest.TestCase):
         get_app()
 
     def test_all_24_transitions_composite_without_error(self):
-        dest_rect = QRectF(0, 0, 1080, 1920)
-        img_a = QImage(1080, 1920, QImage.Format_ARGB32_Premultiplied)
+        # A quarter of 1080x1920 each way: same maths and several 64-row bands,
+        # 16 times fewer pixels.
+        dest_rect = QRectF(0, 0, 270, 480)
+        img_a = QImage(270, 480, QImage.Format_ARGB32_Premultiplied)
         img_a.fill(QColor(255, 0, 0))
 
-        img_b = QImage(1080, 1920, QImage.Format_ARGB32_Premultiplied)
+        img_b = QImage(270, 480, QImage.Format_ARGB32_Premultiplied)
         img_b.fill(QColor(0, 0, 255))
 
-        out = QImage(1080, 1920, QImage.Format_ARGB32_Premultiplied)
+        out = QImage(270, 480, QImage.Format_ARGB32_Premultiplied)
         painter = QPainter(out)
 
         for name in TRANSITION_NAMES:

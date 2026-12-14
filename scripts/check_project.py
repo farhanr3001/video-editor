@@ -12,6 +12,12 @@ def checkpoint(output,modules=None,jobs=3,timeout=300):
     output=Path(output).resolve();output.mkdir(parents=True,exist_ok=True);before=fingerprint()
     paths=[ROOT/'tests'/m for m in modules] if modules else sorted((ROOT/'tests').glob('test*.py'))
     if not paths or any(p.parent!=ROOT/'tests' or not p.is_file() or not p.name.startswith('test') for p in paths):raise ValueError('Unknown test module')
+    # Longest first (last recorded times, else file size), so the run does not
+    # end with every slot idle behind one slow module.
+    times=ROOT/'build/test-timings.json'
+    try:known=json.loads(times.read_text(encoding='utf-8'))
+    except (OSError,ValueError):known={}
+    paths.sort(key=lambda p:-known.get(p.name,p.stat().st_size/500))
     def run(path):
         started=time.monotonic()
         with tempfile.TemporaryDirectory(prefix=path.stem+'-',dir=output) as home:
@@ -25,6 +31,8 @@ def checkpoint(output,modules=None,jobs=3,timeout=300):
             result=dict(module=path.name,code=code,tests=int(match[1]) if match else 0,seconds=round(time.monotonic()-started,2))
             print(json.dumps(result),flush=True);return result
     with concurrent.futures.ThreadPoolExecutor(max_workers=jobs) as pool:rows=list(pool.map(run,paths))
+    known.update({r['module']:r['seconds'] for r in rows if r['code']==0})
+    if not modules:times.parent.mkdir(parents=True,exist_ok=True);times.write_text(json.dumps(known,indent=1,sort_keys=True),encoding='utf-8')
     report=dict(passed=all(row['code']==0 and row['tests']>0 for row in rows) and before==fingerprint(),
                 kind='source',full=not modules,source_fingerprint=before,tests=sum(r['tests'] for r in rows),modules=rows)
     (output/'report.json').write_text(json.dumps(report,indent=2),encoding='utf-8');return report

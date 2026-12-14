@@ -20,12 +20,33 @@ def watchdog(interval=20):
             faulthandler.dump_traceback(all_threads=True)
     threading.Thread(target=report,name='TestWatchdog',daemon=True).start()
 
+class Result(unittest.TextTestResult):
+    """Retires editor windows a test left behind; each one slows every later test.
+
+    Windows that existed before the test (setUpClass fixtures) are left alone."""
+    def windows(self):
+        return [w for w in QApplication.topLevelWidgets() if type(w).__name__=='MainWindow']
+    def startTest(self,test):
+        self.before={id(w) for w in self.windows()};super().startTest(test)
+    def stopTest(self,test):
+        left=[w for w in self.windows() if id(w) not in self.before]
+        if left:
+            for w in left:
+                if not getattr(w,'_closing',False):w.close()
+            lane=getattr(QApplication.instance(),"_kinetic_composition_pool",None)  # Live previews have their own pool.
+            if QThreadPool.globalInstance().waitForDone(10000) and (lane is None or lane.waitForDone(10000)):
+                QApplication.processEvents()
+                for w in left:
+                    if shiboken6.isValid(w):w.deleteLater()
+                QApplication.sendPostedEvents(None,QEvent.DeferredDelete)
+        super().stopTest(test)
+
 def main():
     faulthandler.enable()
     if os.environ.get('KINETIC_TEST_WATCHDOG'):watchdog()
     app=QApplication([]); app.setQuitOnLastWindowClosed(False)
     app.setProperty('kineticTestDiscardUnsaved',True)  # Fixture teardown; close-guard tests explicitly clear it.
-    result=unittest.TextTestRunner(verbosity=2).run(unittest.defaultTestLoader.discover(str(ROOT/"tests"),pattern=sys.argv[1] if len(sys.argv)>1 else "test*.py"))
+    result=unittest.TextTestRunner(verbosity=2,resultclass=Result).run(unittest.defaultTestLoader.discover(str(ROOT/"tests"),pattern=sys.argv[1] if len(sys.argv)>1 else "test*.py"))
     workers_done=QThreadPool.globalInstance().waitForDone(10000)
     app.processEvents()
     for widget in app.topLevelWidgets():

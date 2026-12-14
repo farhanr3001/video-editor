@@ -4,8 +4,7 @@ from PySide6.QtTest import QTest
 import test_timeline_workspace as workspace_tests
 
 
-class BottomTimelineTests(workspace_tests.TimelineWorkspaceTests):
-    # Inherit the existing layout/ownership regressions as neighboring checks.
+class BottomTimelineTests(workspace_tests.TimelineWorkspaceCase):
     def test_bottom_row_order_scrub_and_normal_restore(self):
         w=self.w;self.enter();bottom=self.mode.bottom
         self.assertLess(bottom.body.y(),bottom.ruler.y())

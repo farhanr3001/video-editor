@@ -6,6 +6,7 @@ editor exits unexpectedly; normal close terminates/reaps only this owned child.
 """
 import threading
 import os
+import time
 from PySide6.QtCore import QRectF
 from PySide6.QtGui import QImage
 
@@ -159,7 +160,13 @@ class RendererProcess:
             self.connection.send(payload)
             # Bounded wait with an explicit failure rather than a permanently
             # stale preview if a device/library becomes unresponsive.
-            if not self.connection.poll(8):raise TimeoutError('Composition helper did not respond')
+            # A child stopped while still starting leaves its pipe end open in
+            # this process (Windows spawn), so close() gives no EOF: look at the
+            # flag too, or closing the editor waits out the whole limit.
+            deadline=time.monotonic()+8
+            while not self.connection.poll(.05):
+                if self.closed:raise InterruptedError('Preview renderer closed')
+                if time.monotonic()>=deadline:raise TimeoutError('Composition helper did not respond')
             answer=self.connection.recv()
             if answer[0]!='ok':raise RuntimeError(answer[1])
             if output:

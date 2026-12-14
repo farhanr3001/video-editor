@@ -9,9 +9,11 @@ from PySide6.QtGui import QColor, QIcon, QIconEngine, QPainter, QPixmap
 from PySide6.QtSvg import QSvgRenderer
 
 
+_SOURCE_ROOT = Path(__file__).resolve().parents[1]  # asked for ~1000 times per launch
+
+
 def resource_path(*parts: str) -> Path:
-    root = Path(getattr(sys, "_MEIPASS", Path(__file__).resolve().parents[1]))
-    return root.joinpath(*parts)
+    return Path(getattr(sys, "_MEIPASS", _SOURCE_ROOT)).joinpath(*parts)
 
 
 _CURRENT_ICON_COLOR: str = "#d8dae0"

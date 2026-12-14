@@ -14,7 +14,6 @@ def verify(exe,output,kind):
     for p in (ROOT/'kinetic_cut').glob('*.py'):
         name='kinetic_cut' if p.stem=='__init__' else 'kinetic_cut.'+p.stem
         if name not in pyz.toc:
-            if p.stem=='delivery':continue
             raise ValueError('Package is missing '+name)
         if pyz.extract(name)!=compile(p.read_bytes(),'kinetic_cut/'+p.name,'exec'):raise ValueError('Package source differs: '+name)
         modules+=1

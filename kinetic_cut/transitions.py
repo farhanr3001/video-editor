@@ -152,12 +152,6 @@ XFADE_MAP: dict[str, str] = {
 }
 
 
-def xfade_name(name: str) -> str:
-    """Return standard FFmpeg xfade transition name."""
-    return XFADE_MAP.get(name, "fade")
-
-
-
 @dataclass
 class Transition(IndexedRecord):
     id: str

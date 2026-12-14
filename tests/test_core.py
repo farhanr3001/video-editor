@@ -2,9 +2,7 @@ import json
 import tempfile
 import unittest
 from pathlib import Path
-from urllib.request import urlopen
 
-from kinetic_cut.delivery import WirelessShare
 from kinetic_cut.exporter import write_ass
 from kinetic_cut.model import Caption, Crop, MediaItem, Project, make_vertical_group, uid
 
@@ -63,24 +61,6 @@ class CaptionTests(unittest.TestCase):
             text = target.read_text(encoding="utf-8-sig")
             self.assertIn(r"hello \{world\}", text)
             self.assertIn(r"\fscx72", text)
-
-
-class DeliveryTests(unittest.TestCase):
-    def test_wireless_share_serves_export_and_download(self):
-        with tempfile.TemporaryDirectory() as directory:
-            target = Path(directory) / "finished-short.mp4"
-            target.write_bytes(b"kinetic-cut-test-video")
-            share = WirelessShare(str(target))
-            try:
-                share.start()
-                root = f"http://127.0.0.1:{share.server.server_port}"
-                with urlopen(root + "/", timeout=3) as response:
-                    self.assertIn(b"Download video", response.read())
-                with urlopen(root + "/download", timeout=3) as response:
-                    self.assertEqual(response.read(), target.read_bytes())
-                    self.assertIn("finished-short.mp4", response.headers["Content-Disposition"])
-            finally:
-                share.stop()
 
 
 if __name__ == "__main__":

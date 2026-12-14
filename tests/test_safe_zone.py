@@ -105,7 +105,7 @@ class SafeZoneTest(unittest.TestCase):
         self.assertIn('w.safe_zone=SafeZone(w); head.addWidget(w.safe_zone)', read('workspace.py'))
 
     def test_guide_cannot_reach_an_export(self):
-        for name in ('rendergraph.py', 'export_process.py', 'gpu_export.py', 'delivery.py', 'model.py'):
+        for name in ('rendergraph.py', 'export_process.py', 'gpu_export.py', 'render_queue.py', 'model.py'):
             self.assertNotIn('safe_zone', (ROOT / 'kinetic_cut' / name).read_text(encoding='utf-8'), name)
 
 

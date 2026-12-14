@@ -46,6 +46,18 @@ def render(context, rect, size, scale):
     return image,context.text_rects,notice
 
 
+def composition_pool():
+    """One lane for live composition. The renderer is single-flight, so superseded
+    requests used to wait for its lock on the app's shared pool and, after a few
+    quick project changes, no import, thumbnail or tracking job could start.
+    Here they wait unstarted and are skipped once their future is cancelled."""
+    from PySide6.QtCore import QCoreApplication,QThreadPool
+    app=QCoreApplication.instance();pool=getattr(app,'_kinetic_composition_pool',None)
+    if pool is None:
+        pool=app._kinetic_composition_pool=QThreadPool(app);pool.setMaxThreadCount(1)
+    return pool
+
+
 class CompositionCache:
     def __init__(self, canvas):
         self.canvas=canvas; self.images=ImageCache(128*1024**2,96)
@@ -187,7 +199,7 @@ class CompositionCache:
                     if not future.set_running_or_notify_cancel():return
                     try:future.set_result(self.renderer.render(context,rect,size,scale) if separate else render(context,rect,size,scale))
                     except BaseException as error:future.set_exception(error)
-                worker=Worker(prepare); worker.maintenance=True
+                worker=Worker(prepare); worker.maintenance=True; worker.pool=composition_pool()
                 def cancel():
                     future.cancel()
                     if self.renderer:self.renderer.close()

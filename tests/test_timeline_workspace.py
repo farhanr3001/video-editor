@@ -11,7 +11,8 @@ from kinetic_cut.model import Project,MediaItem,TimelineItem,Caption
 from kinetic_cut.workspace import set_page
 
 
-class TimelineWorkspaceTests(unittest.TestCase):
+class TimelineWorkspaceCase(unittest.TestCase):
+    """Shared editor fixture. Subclass this, not a class with tests: that reruns them."""
     @classmethod
     def setUpClass(cls):
         cls.app=QApplication.instance() or QApplication([]);cls.app.setQuitOnLastWindowClosed(False);cls.app.setProperty('kineticTestDiscardUnsaved',True)
@@ -26,6 +27,9 @@ class TimelineWorkspaceTests(unittest.TestCase):
         while self.w._workers and time.monotonic()<end:self.wait()
         self.w.deleteLater();self.app.sendPostedEvents(None,QEvent.DeferredDelete)
     def enter(self):self.w.fullscreen_timeline.click();self.wait()
+
+
+class TimelineWorkspaceTests(TimelineWorkspaceCase):
     def test_button_follows_redo_and_mode_matches_left_timeline_right_preview(self):
         w=self.w;bar=w.timeline_bar;index=bar.indexOf(w.fullscreen_timeline)
         self.assertIn('Redo',bar.itemAt(index-1).widget().toolTip());self.enter()

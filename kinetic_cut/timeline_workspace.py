@@ -31,7 +31,10 @@ class TimelineWorkspace(QObject):
         layout.addWidget(self.split,1);w.page_content.addWidget(self.page)
         self.position_timer=QTimer(self);self.position_timer.setSingleShot(True);self.position_timer.timeout.connect(self.relayout)
         self.split.splitterMoved.connect(lambda *_:self.position_timer.start(0))
-        QApplication.instance().installEventFilter(self)
+        # Window geometry is always followed. The app-wide filter (overlay
+        # dismissal, Escape, drags) runs Python for every Qt event, so it is
+        # installed only while the fullscreen timeline is active.
+        w.installEventFilter(self);w.timeline_panel.installEventFilter(self)
 
     def toggle(self,checked):self.set_active(checked)
 
@@ -55,7 +58,7 @@ class TimelineWorkspace(QObject):
                 self.normal=dict(center=w.center_split.sizes(),workspace=w.workspace_split.sizes(),
                     inspector=w.inspector_toggle.isChecked(),tab=w.left_panels.active,
                     timeline_min=w.timeline_panel.minimumWidth(),viewer_min=w.viewer_panel.minimumWidth())
-                self.active=True
+                self.active=True;QApplication.instance().installEventFilter(self)
                 w.left_panels.group.setExclusive(False)
                 w.left_panels.layout().removeWidget(w.left_panels.header)
                 self.page.layout().insertWidget(0,w.left_panels.header)
@@ -72,7 +75,7 @@ class TimelineWorkspace(QObject):
             else:
                 self.bottom.set_active(False)
                 self.full_sizes=self.split.sizes();self.close_overlays()
-                self.active=False
+                self.active=False;QApplication.instance().removeEventFilter(self)
                 w.left_panels.layout().insertWidget(0,w.left_panels.header)
                 w.left_panels.layout().addWidget(w.left_panels.stack,1);w.left_panels.stack.show()
                 w.right_stack.insertWidget(0,w.inspector);w.inspector.show()
