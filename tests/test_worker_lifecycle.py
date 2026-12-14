@@ -3,7 +3,9 @@ import gc
 import threading
 import unittest
 import weakref
-from unittest.mock import patch
+import tempfile
+from pathlib import Path
+from unittest.mock import Mock, patch
 
 from PySide6.QtCore import QEvent, QObject, QThread, QThreadPool
 from PySide6.QtWidgets import QApplication, QLabel, QProgressBar, QWidget
@@ -138,6 +140,54 @@ class WorkerLifecycleTests(unittest.TestCase):
         finally:
             label.deleteLater(); progress.deleteLater()
             maintenance.signals.deleteLater(); ordinary.signals.deleteLater()
+
+    def test_automatic_audio_jobs_do_not_show_count_history_or_success_logs(self):
+        from kinetic_cut.model import MediaItem, TimelineItem
+        from kinetic_cut.transport import TimelineTransport
+        from kinetic_cut.workspace import BackgroundTasks
+        host=QWidget();panel=BackgroundTasks(host)
+        label=QLabel(host);progress=QProgressBar(host);status=Mock()
+        self.owner.background_tasks=panel;self.owner.job_status=label;self.owner.job_progress=progress
+        self.owner.settings={};self.owner.statusBar=lambda:status
+        self.owner.update_job_status=lambda:MainWindow.update_job_status(self.owner)
+        t=SimpleNamespace(window=self.owner,audio_pending=set(),audio_failed=set(),closed=False,sync=Mock())
+        t.remember_audio_preview=lambda item,target:TimelineTransport.remember_audio_preview(t,item,target)
+        t.audio_ready=lambda key:TimelineTransport.audio_ready(t,key)
+        try:
+            with tempfile.TemporaryDirectory() as temp, patch('kinetic_cut.config.CACHE_DIR',Path(temp)), patch('kinetic_cut.ui.record_action') as record:
+                source=Path(temp)/'source.wav';source.write_bytes(b'fixture')
+                media=MediaItem('m',str(source),'audio','Source',3,has_audio=True)
+                for n in range(3):
+                    entered,release=threading.Event(),threading.Event()
+                    def prepare(args,**kwargs):
+                        entered.set()
+                        if not release.wait(3):raise RuntimeError('Test did not release audio worker')
+                        Path(args[-1]).write_bytes(b'prepared audio')
+                    with patch('kinetic_cut.transport.run_process',prepare):
+                        TimelineTransport.processed_audio(t,TimelineItem('clip','m','audio_1',0,2,pitch_cents=n+1),media)
+                        try:
+                            self.assertTrue(entered.wait(3))
+                            self.assertEqual(len(self.owner._workers),1)  # Still owned during processing/close.
+                            self.assertEqual(label.text(),'Background tasks')
+                            self.assertTrue(progress.isHidden())
+                            self.assertFalse(panel.active)
+                        finally:release.set()
+                        self.drain()
+                    self.assertFalse(self.owner._workers)
+                    self.assertFalse(panel.history)
+                    self.assertEqual(panel.rows.count(),0)
+                record.assert_not_called()
+                with patch('kinetic_cut.transport.run_process',side_effect=RuntimeError('expected audio failure')), patch('kinetic_cut.ui.logging.exception'):
+                    TimelineTransport.processed_audio(t,TimelineItem('bad','m','audio_1',0,2,pitch_cents=99),media)
+                    self.drain()
+                self.assertTrue(t.audio_failed)
+                status.showMessage.assert_called_once()
+                self.assertEqual(record.call_args.args[0],'job.failed')
+                self.assertFalse(panel.history)
+                self.assertEqual(label.text(),'Background tasks')
+                self.assertTrue(progress.isHidden())
+        finally:
+            panel.close();host.close();host.deleteLater()
 
     def test_background_task_history_keeps_active_jobs_and_bounds_finished_rows(self):
         from kinetic_cut.workspace import BackgroundTasks

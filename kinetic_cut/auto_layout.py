@@ -7,8 +7,9 @@ height exactly fills the output space below the webcam.
 import copy
 
 from PySide6.QtCore import Qt, Slot, QTimer
-from PySide6.QtGui import QColor, QImage
-from PySide6.QtWidgets import (QDialog, QDialogButtonBox, QHBoxLayout, QLabel, QPushButton, QVBoxLayout)
+from pathlib import Path
+from PySide6.QtGui import QColor, QIcon, QImage
+from PySide6.QtWidgets import (QCheckBox, QDialog, QDialogButtonBox, QHBoxLayout, QLabel, QMenu, QPushButton, QVBoxLayout, QWidget)
 
 from .controls import SafeComboBox
 from .model import Crop, TimelineItem, Transform, uid
@@ -80,6 +81,8 @@ def place(stage, media, track, start, in_point, duration, group, layout):
     content = TimelineItem(uid(), track=content_lane, crop=Crop(), transform=Transform(.5, .5, 1.),
         role='normal' if any(i.role == 'content' for i in stage.timeline) else 'content', **common)
     fit_content(stage, media, content, webcam_bottom(stage, media, webcam))
+    if layout.get('logo'):
+        webcam.effects.append(copy.deepcopy(layout['logo']))
     layers = [background, content, webcam]
     stage.timeline.extend(layers)
     return layers
@@ -100,6 +103,63 @@ def preset_crop(values, media):
 
 def _same(a, b, tolerance=1e-4):
     return all(abs(getattr(a, k) - getattr(b, k)) <= tolerance for k in ('x', 'y', 'width', 'height'))
+
+
+class LogoRow(QWidget):
+    """'Attach logo to webcam': the Attach Image effect, remembered between uses.
+
+    The picture, its size and its position are the ones Attach Image last used, so both
+    places always agree. The switch itself is remembered separately.
+    """
+    SETTING = 'auto_layout_logo'
+
+    def __init__(self, window):
+        super().__init__()
+        from .attached_image import remembered
+        self.window_ = window; self.settings = getattr(window, 'settings', None)
+        self.settings = {} if self.settings is None else self.settings
+        row = QHBoxLayout(self); row.setContentsMargins(0, 0, 0, 0)
+        self.toggle = QCheckBox('Attach logo to webcam'); self.toggle.setObjectName('autoLayoutLogoToggle')
+        self.toggle.setToolTip('Puts this image on the webcam layer. It follows the webcam when it moves or zooms.')
+        self.choose = QPushButton(); self.choose.setObjectName('autoLayoutLogoImage'); self.choose.setAccessibleName('Choose logo image')
+        menu = QMenu(self.choose)
+        menu.addAction('Power Bin…', lambda: self.pick('choose_from_bin')); menu.addAction('Local file…', lambda: self.pick('choose'))
+        self.choose.setMenu(menu); row.addWidget(self.toggle); row.addWidget(self.choose); row.addStretch()
+        self.saved = remembered(self.settings); self.show_image()
+        self.toggle.setChecked(bool(self.settings.get(self.SETTING)) and self.saved is not None)
+        self.toggle.toggled.connect(self.toggled)
+
+    def show_image(self):
+        path = (self.saved or {}).get('image', '')
+        self.choose.setText(self.choose.fontMetrics().elidedText(Path(path).name, Qt.ElideMiddle, 220) if path else 'Choose image…')
+        self.choose.setToolTip(path or 'Choose the logo image'); self.choose.setIcon(QIcon(path) if path else QIcon())
+
+    def toggled(self, on):
+        if on and self.saved is None:
+            self.pick('choose_first')
+            if self.saved is None:
+                self.toggle.blockSignals(True); self.toggle.setChecked(False); self.toggle.blockSignals(False); return
+        self.settings[self.SETTING] = self.toggle.isChecked(); self.save()
+
+    def pick(self, source):
+        from . import attached_image_ui as ui
+        from .attached_image import new_effect, remember
+        # These windows belong to the editor, which also holds the Power Bin.
+        path = getattr(ui, source)(self.window_, *([] if source == 'choose_first' else [(self.saved or {}).get('image', '')]))
+        if not path:
+            return
+        self.saved = dict(self.saved, image=path) if self.saved else new_effect(path)
+        remember(self.settings, self.saved); self.show_image(); self.save()
+        if not self.toggle.isChecked():
+            self.toggle.setChecked(True)
+
+    def save(self):
+        from .attached_image_ui import _save
+        if hasattr(self.window_, 'statusBar'):
+            _save(self.window_)
+
+    def effect(self):
+        return copy.deepcopy(self.saved) if self.toggle.isChecked() and self.saved else None
 
 
 class AutoLayoutDialog(QDialog):
@@ -129,6 +189,7 @@ class AutoLayoutDialog(QDialog):
         layout.addWidget(self.canvas, 1)
         note = QLabel('The webcam is fitted to the top of the frame, the content fills the space below it and the background is blurred automatically.')
         note.setWordWrap(True); layout.addWidget(note)
+        self.logo = LogoRow(parent); layout.addWidget(self.logo)
         buttons = QDialogButtonBox(QDialogButtonBox.Ok | QDialogButtonBox.Cancel)
         buttons.button(QDialogButtonBox.Ok).setText('Confirm')
         buttons.accepted.connect(self.accept); buttons.rejected.connect(self.reject); layout.addWidget(buttons)
@@ -163,9 +224,14 @@ class AutoLayoutDialog(QDialog):
     def result_options(self):
         record = self.record()
         if record is not None:
-            return dict(mode='preset', id=record['id'], values=copy.deepcopy(record['values']))
-        crop = self.canvas.crop.clamped()
-        return dict(mode='crop', crop=(crop.x, crop.y, crop.width, crop.height))
+            result = dict(mode='preset', id=record['id'], values=copy.deepcopy(record['values']))
+        else:
+            crop = self.canvas.crop.clamped()
+            result = dict(mode='crop', crop=(crop.x, crop.y, crop.width, crop.height))
+        logo = self.logo.effect() if hasattr(self, 'logo') else None
+        if logo:
+            result['logo'] = logo
+        return result
 
 
 def source_image(window, media):

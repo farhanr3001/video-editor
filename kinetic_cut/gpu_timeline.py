@@ -140,9 +140,10 @@ class GpuTimeline(Surface):
         # Navigation changes only uniforms for nodes already in the overscan.
         # Active playback updates the cursor without rebuilding any delegates.
         zoom_band=math.floor(math.log(max(.001,t.pixels_per_second),4))
+        chosen_captions=frozenset(t.shown_captions())
         signature=(id(p),p.__dict__.get('_edit_revision',0),t._paint_generation,zoom_band,viewport.size(),
                    t.video_scroll.value(),t.audio_scroll.value(),t.subtitle_scroll.value(),
-                   frozenset(t.selected_ids),t.selected_id,frozenset(t.selected_caption_ids),
+                   frozenset(t.selected_ids),t.selected_id,chosen_captions,
                    t.hover_id,t.drag_mode,tuple((i.id,i.start,i.duration,i.track) for i in t.move_preview+t.incoming_preview),
                    tuple((c.id,c.start,c.end) for c in t.caption_preview),repr(t.effect_hover),repr(t.transition_hover),
                    frozenset(t.retime_ids),repr(t.section_track_heights),t.provisional_track,repr(p.track_states),repr(pal),
@@ -205,7 +206,7 @@ class GpuTimeline(Surface):
             lane=t.caption_rect(caption);section=t.section_rect('subtitle_1')
             if not lane.intersects(section):continue
             key='caption:'+caption.id;obj=self._node(key);obj.setVisible(True);obj.setZ(10000)
-            for name,value in dict(startTime=caption.start,duration=caption.end-caption.start,selected=caption.id in t.selected_caption_ids,
+            for name,value in dict(startTime=caption.start,duration=caption.end-caption.start,selected=caption.id in chosen_captions,
                 label=caption.text,caption=True,color='#b9b097',laneY=lane.y()-area.top(),laneHeight=lane.height(),sectionTop=section.top()-area.top(),sectionBottom=section.bottom()-area.top()).items():self.properties(obj,{name:value})
             shown.add(key)
         for transition in (() if self.native_clips else p.runtime_index.query('transitions',left,right)):

@@ -117,6 +117,7 @@ class TimelineItem(IndexedRecord):
     source_requirement: dict = field(default_factory=dict)
     video_preset_id: str = ""
     colour_grade: dict = field(default_factory=dict)
+    hidden_captions: list[dict] = field(default_factory=list)  # Trimmed away with this clip. See caption_trim.
 
     def __post_init__(self):
         from .keyframes import clean
@@ -198,6 +199,7 @@ class Caption(IndexedRecord):
     customize: bool = False
     word_timings: list[dict] = field(default_factory=list)
     highlighted_words: list[int] = field(default_factory=list)
+    audio_link: dict = field(default_factory=dict)  # See caption_links.
 
 
 @dataclass
@@ -343,7 +345,27 @@ class Project(IndexedProject):
         if not key:
             return [item]
         return [candidate for candidate in self.timeline
-                if (candidate.group_id if candidate.link_id is None else candidate.link_id) == key]
+                if (candidate.group_id if candidate.link_id is None else candidate.link_id) == key
+                and (candidate is item or not self.is_hidden(candidate.track))]
+
+    # A hidden layer still plays and exports. It is locked while it is off the
+    # timeline, so no selection, cut or edit of the other layers can reach it.
+    def is_hidden(self, track: str) -> bool:
+        return bool(self.track_states.get(track,{}).get("hidden"))
+
+    def hidden_tracks(self) -> list[str]:
+        return [t for t in [*self.video_tracks,*self.audio_tracks,"subtitle_1"] if self.is_hidden(t)]
+
+    def hide_track(self, track: str) -> bool:
+        if track not in [*self.video_tracks,*self.audio_tracks,"subtitle_1"] or self.is_hidden(track):return False
+        state=self.track_states.setdefault(track,{"visible":True,"locked":False,"muted":False})
+        state["locked_before_hiding"]=bool(state.get("locked")); state["hidden"]=state["locked"]=True
+        self.touch(); return True
+
+    def show_track(self, track: str) -> bool:
+        if not self.is_hidden(track):return False
+        state=self.track_states[track]; state.pop("hidden",None); state["locked"]=bool(state.pop("locked_before_hiding",False))
+        self.touch(); return True
 
     def link_selection(self, ids: Iterable[str], unlink=False) -> None:
         selected=set(ids); key="" if unlink else uid()
@@ -357,23 +379,39 @@ class Project(IndexedProject):
             keys={i.group_id if i.link_id is None else i.link_id for i in self.timeline if i.id in selected}
             keys.discard(""); keys.discard(None)
             selected.update(i.id for i in self.timeline if (i.group_id if i.link_id is None else i.link_id) in keys)
-        right_links={}; result=[]
+        right_links={}; result=[]; cut=set()
         for item in list(self.timeline):
             if item.id not in selected:continue
             if self.track_states.get(item.track,{}).get("locked",False):continue
             key=item.group_id if item.link_id is None else item.link_id
             pair=self.split(item.id,at)
+            if not pair and linked and key and item.start>=at-1e-6:
+                # A linked piece already wholly after the cut belongs to the right half.
+                item.link_id=right_links.setdefault(key,uid()); item.group_id=item.link_id
             if pair:
                 pair[1].link_id=right_links.setdefault(key,uid()) if key and linked else ""
                 pair[1].group_id=pair[1].link_id or uid()
-                result.append(pair[1].id)
+                result.append(pair[1].id); cut.add(item.id)
+        if cut and linked:
+            from .caption_links import split
+            split(self,cut,at)
         return result
 
     def caption_style(self, caption: Caption) -> CaptionStyle:
         return caption.style if caption.customize or caption.is_hook else self.subtitle_style
 
-    def trim_items(self, ids: Iterable[str], delta: float, edge: str) -> None:
+    def trim_items(self, ids: Iterable[str], delta: float, edge: str, primary: str = "") -> None:
         ids=set(ids); items=[i for i in self.timeline if i.id in ids and not self.track_states.get(i.track,{}).get("locked")]
+        # Audio with a word cut out is several linked pieces on one lane. Only the
+        # outer piece follows the trimmed edge; moving the others would refill the hole.
+        lanes={}
+        for item in items:
+            key=item.group_id if item.link_id is None else item.link_id
+            lanes.setdefault((key or item.id,item.track),[]).append(item)
+        dragged=next((lane for lane in lanes.values() if len(lane)>1 and any(i.id==primary for i in lane)),None)
+        if dragged and (min if edge=="left" else max)(dragged,key=lambda i:i.start).id!=primary:
+            items=[i for i in dragged if i.id==primary]  # An inner piece is resized on its own.
+        else:items=[(min if edge=="left" else max)(lane,key=lambda i:i.start) for lane in lanes.values()]
         if not items:return
         low=-float("inf"); high=float("inf")
         for item in items:
@@ -399,6 +437,20 @@ class Project(IndexedProject):
     def retime_items(self, ids: Iterable[str], speed: float, anchor="left") -> None:
         ids=set(ids); speed=max(.1,min(8.,speed))
         items=[i for i in self.timeline if i.id in ids and not self.track_states.get(i.track,{}).get("locked")]
+        # Linked pieces on one lane (audio with words cut out) keep their holes in step.
+        lanes={}
+        for item in items:
+            key=item.group_id if item.link_id is None else item.link_id
+            if key:lanes.setdefault((key,item.track),[]).append(item)
+        for lane in lanes.values():
+            if len(lane)<2:continue
+            if anchor=="right":
+                pivot=max(i.start+i.duration for i in lane)
+                for item in lane:
+                    end=pivot-(pivot-item.start-item.duration)*item.speed/speed; item.start=max(0.,end-item.duration)
+            else:
+                pivot=min(i.start for i in lane)
+                for item in lane:item.start=pivot+(item.start-pivot)*item.speed/speed
         for item in items:
             end=item.start+item.duration; source_duration=item.source_duration
             duration=max(.05,source_duration/speed)
@@ -502,7 +554,7 @@ class Project(IndexedProject):
             unlocked_items = [i for i in self.timeline if not self.track_states.get(i.track, {}).get("locked")]
             unlocked_captions = self.captions if not self.track_states.get("subtitle_1", {}).get("locked") else []
             clock = deletion_clock(
-                [(i.start, i.start + i.duration) for i in removed] + [(c.start, c.end) for c in removed_captions],
+                [(i.start, i.start + i.duration) for i in removed] + [(c.start, c.end) for c in removed_captions if c.audio_link.get('clip') not in ids],  # Part of its clip, even where a word hangs over its edge.
                 [(i.start, i.start + i.duration) for i in unlocked_items] + [(c.start, c.end) for c in unlocked_captions],
             )
             for item in self.timeline:
@@ -609,6 +661,7 @@ class Project(IndexedProject):
         target=self.add_track("video" if video else "audio"); tracks.remove(target); tracks.insert(at,target)
         self.track_names[target]=self.track_names.get(track,track)+" Copy"
         self.track_states[target]=copy.deepcopy(self.track_states.get(track,{})); self.track_states[target]["locked"]=False
+        for key in ("hidden","locked_before_hiding"):self.track_states[target].pop(key,None)
         originals=[i for i in self.timeline if i.track==track]; groups={}
         for item in originals:
             clone=copy.deepcopy(item); clone.id=uid(); clone.track=target
@@ -621,7 +674,9 @@ class Project(IndexedProject):
 
     def delete_track(self, track: str) -> bool:
         if track=='subtitle_1':
-            self.captions=[]; self.track_states.pop(track,None); self.track_names.pop(track,None); self.touch(); return True
+            self.captions=[]
+            for item in self.timeline:item.hidden_captions=[]
+            self.track_states.pop(track,None); self.track_names.pop(track,None); self.touch(); return True
         tracks = self.video_tracks if track in self.video_tracks else self.audio_tracks if track in self.audio_tracks else []
         if not tracks:return False
         if len(tracks)==1:
@@ -639,8 +694,12 @@ class Project(IndexedProject):
         self.transitions=[t for t in self.transitions if t.track != track]
         self.track_states.pop(track,None); self.track_names.pop(track,None); self.touch(); return True
 
-    def to_dict(self) -> dict[str, Any]:
-        payload=asdict(self)
+    def to_dict(self, parked: bool = True) -> dict[str, Any]:
+        # Timelines that are not open can outweigh the open one many times over.
+        # Saving and change detection read them from their own remembered text.
+        rows=self.other_timelines; document=copy.copy(self); document.other_timelines=[]
+        payload=asdict(document)
+        if parked:payload['other_timelines']=[copy.deepcopy(dict(row)) for row in rows]
         # Runtime-observed lists are never part of the document/wire format.
         # dataclasses.asdict preserves list subclasses, whose mutation hooks
         # cannot be reconstructed by the composition process's unpickler.
@@ -655,7 +714,7 @@ class Project(IndexedProject):
         target = Path(destination)
         target.parent.mkdir(parents=True, exist_ok=True)
         pending = target.with_suffix(target.suffix + ".tmp")
-        document = self.to_dict()
+        document = self.to_dict(parked=False); change=None
         # Save As is a publication transaction. A denied/full destination must
         # not re-associate the live edit with a file that was never written.
         document['path'] = str(target)
@@ -668,7 +727,7 @@ class Project(IndexedProject):
                     from .motion_audio import rebase
                     rebase(item.get('graphic_data',{}).get('scene',{}),target.parent,True)
                     for effect in item.get('effects',[]):
-                        if effect.get('name')=='Object Tracking':
+                        if effect.get('name') in ('Object Tracking','Attach Image'):
                             for marker in [effect]+effect.get('markers',[]):
                                 if marker.get('image'):
                                     try:marker['image']=os.path.relpath(marker['image'],target.parent)
@@ -693,8 +752,10 @@ class Project(IndexedProject):
                     if media.get("thumbnail"):
                         try:media["thumbnail"] = os.path.relpath(media["thumbnail"], target.parent)
                         except ValueError:pass
-            relative_sources(document)
-        pending.write_text(json.dumps(document, indent=2), encoding="utf-8")
+            relative_sources(document); change=relative_sources
+        from .project_timelines import document_text,row_text
+        rows=[row_text(row,change,str(target.parent) if change else '') for row in self.other_timelines]
+        pending.write_text(document_text(document,rows,2), encoding="utf-8")
         pending.replace(target)
         self.path = document['path']
         self.modified_at = document['modified_at']
@@ -711,7 +772,7 @@ class Project(IndexedProject):
                     from .motion_audio import rebase
                     rebase(item.get('graphic_data',{}).get('scene',{}),base)
                     for effect in item.get('effects',[]):
-                        if effect.get('name')=='Object Tracking':
+                        if effect.get('name') in ('Object Tracking','Attach Image'):
                             for marker in [effect]+effect.get('markers',[]):
                                 if marker.get('image') and not Path(marker['image']).is_absolute():marker['image']=str((base/marker['image']).resolve())
                     for node in item.get('graphic_data',{}).get('scene',{}).get('nodes',[]):

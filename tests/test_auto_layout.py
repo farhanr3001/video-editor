@@ -243,6 +243,28 @@ class AutoLayoutUiTests(unittest.TestCase):
         result = dialog.result_options()
         self.assertEqual((result['mode'], result['id']), ('preset', 'a'))
 
+    def test_logo_toggle_remembers_image_and_state(self):
+        import tempfile,os
+        from PySide6.QtGui import QImage
+        from kinetic_cut.attached_image import NAME,SETTING
+        with tempfile.TemporaryDirectory() as folder:
+            paths=[]
+            for name in ('logo.png','other.png'):
+                path=os.path.join(folder,name); QImage(400,40,QImage.Format_RGB32).save(path); paths.append(path)
+            records=[dict(id='a',name='First',values=preset_values())]
+            for key in (SETTING,'auto_layout_logo'):self.w.settings.pop(key,None)
+            with patch('kinetic_cut.attached_image_ui._save') as saved,patch('kinetic_cut.attached_image_ui.choose_first',return_value='') as first:
+                dialog=self.dialog(records); self.assertFalse(dialog.logo.toggle.isChecked()); self.assertNotIn('logo',dialog.result_options())
+                dialog.logo.toggle.setChecked(True); self.assertFalse(dialog.logo.toggle.isChecked())  # No image chosen.
+                first.return_value=paths[0]; dialog.logo.toggle.setChecked(True); self.assertTrue(dialog.logo.toggle.isChecked()); self.assertTrue(saved.called)
+                again=self.dialog(records); self.assertTrue(again.logo.toggle.isChecked()); self.assertEqual(again.result_options()['logo']['image'],paths[0])
+                with patch('kinetic_cut.attached_image_ui.choose',return_value=paths[1]):again.logo.pick('choose')
+                self.assertEqual(self.dialog(records).result_options()['logo']['image'],paths[1])
+                stage=Project(media=[self.m]); layers=auto_layout.place(stage,self.m,'',0,0,2,'g',again.result_options())
+                self.assertEqual([[e['name'] for e in i.effects if e['name']==NAME] for i in layers],[[],[],[NAME]]); self.assertTrue(layers[2].is_webcam)
+                again.logo.toggle.setChecked(False); self.assertFalse(self.dialog(records).logo.toggle.isChecked())
+                os.remove(paths[1]); self.w.settings['auto_layout_logo']=True; self.assertNotIn('logo',self.dialog(records).result_options())
+
     def test_choosing_a_preset_updates_the_crop_view(self):
         other = dict(preset_values()); other.update(crop_left=960., crop_right=0.)
         dialog = self.dialog([dict(id='a', name='First', values=preset_values()), dict(id='b', name='Second', values=validate(other))])

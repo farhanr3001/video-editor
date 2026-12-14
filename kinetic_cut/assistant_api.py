@@ -208,13 +208,79 @@ def validate(project):
                 if item is None or item.track!=tr.track:raise ValueError('Transition references missing or mismatched clips')
 
 
+def unlocked_row(stage,raw,collection,identifier):
+    if collection not in {'timeline','captions','transitions'}:raise ValueError('Use timeline, captions, or transitions; import source media with import_media')
+    target=next((x for x in raw[collection] if x['id']==identifier),None)
+    if target is None:raise ValueError('Unknown item: '+str(identifier))
+    if stage.track_states.get(target.get('track','subtitle_1'),{}).get('locked'):raise ValueError('Unlock the track before editing')
+    return target
+
+
+def update_row(stage,raw,collection,identifier,values):
+    target=unlocked_row(stage,raw,collection,identifier)
+    if 'id' in values:raise ValueError('Item IDs cannot be changed')
+    previous=(target.get('text'),copy.deepcopy(target.get('word_timings')),list(target.get('highlighted_words',[]))) if collection=='captions' else None
+    placed=(target.get('start'),target.get('end')) if collection=='captions' else None
+    merge(target,values)
+    if placed and placed!=(target['start'],target['end']) and 'audio_link' not in values:target['audio_link']={}  # Placed by hand: no longer follows its audio.
+    if previous and isinstance(values.get('text'),str) and values['text']!=previous[0] and 'word_timings' not in values:
+        # A text edit keeps measured timing for unchanged words and estimates the rest inside the old span.
+        from .caption_words import retime
+        target['word_timings']=retime(previous[0],previous[1] or [],values['text'])
+        old_words,new_words=previous[0].split(),values['text'].split(); clean=lambda w:re.sub(r'\W','',w).casefold()
+        if 'highlighted_words' not in values:
+            target['highlighted_words']=[i for i in previous[2] if i<len(old_words) and i<len(new_words) and clean(old_words[i])==clean(new_words[i])]
+
+
 def edited(project, operations, report=None):
     if not isinstance(operations,list) or not 1<=len(operations)<=500:raise ValueError('Provide 1–500 operations')
     finite_numbers(operations)
     stage=copy.deepcopy(project); created=[]; report=report if report is not None else []
+    from . import bulk_edits
+    from .caption_links import follow
+    known={i.id for i in stage.timeline}
+    def settle():
+        # Linked captions take their clips' new places once per finished change.
+        nonlocal known
+        follow(stage,known); known={i.id for i in stage.timeline}
     for op in operations:
         kind=op.get('op'); values=op.get('values',{})
-        if kind in {'add','update','remove'}:
+        # These read or move captions by time, so earlier clip edits must have landed.
+        if kind in {'move','insert_space','close_gaps','duplicate','ripple_delete_range','link_captions','create_compound'}:settle()
+        if kind=='update_many':
+            rows=op.get('rows') or [dict(id=i,values=values) for i in op.get('ids') or []]
+            if not isinstance(rows,list) or not rows or any(not isinstance(r,dict) or set(r)-{'id','values'} or not isinstance(r.get('values'),dict) for r in rows):
+                raise ValueError('update_many needs ids with values, or rows of {id, values}')
+            raw=stage.to_dict()
+            for row in rows:update_row(stage,raw,op.get('collection','timeline'),row.get('id'),row['values'])
+            stage=Project.from_dict(raw)
+        elif kind=='move':
+            report.append(dict(op='move',**bulk_edits.move(stage,op.get('delta'),op.get('ids') or [],op.get('caption_ids') or [],op.get('from'),op.get('tracks'),op.get('linked',True),op.get('overwrite',False))))
+        elif kind=='insert_space':
+            report.append(dict(op='insert_space',**bulk_edits.insert_space(stage,op.get('at'),op.get('duration'),op.get('tracks'))))
+        elif kind=='close_gaps':
+            report.append(dict(op='close_gaps',**bulk_edits.close_gaps(stage,op.get('track'),op.get('start'),op.get('end'),op.get('max_gap'),op.get('overwrite',False))))
+        elif kind=='duplicate':
+            copies,detail=bulk_edits.duplicate(stage,op.get('ids') or [],op.get('caption_ids') or [],op.get('start'),op.get('linked',True),op.get('overwrite',False))
+            created.extend(copies); report.append(dict(op='duplicate',**detail))
+        elif kind=='link_captions':
+            if stage.track_states.get('subtitle_1',{}).get('locked'):raise ValueError('Unlock the track before editing')
+            from .caption_links import link,unlink
+            chosen=[next((c for c in stage.captions if c.id==i),None) for i in op.get('caption_ids') or []]
+            if not chosen or None in chosen:raise ValueError('link_captions needs existing caption_ids')
+            report.append(dict(op='link_captions',changed=unlink(chosen) if op.get('unlink',False) else link(stage,chosen)))
+        elif kind=='create_compound':
+            from .compounds import create
+            wanted=op.get('ids') or []; texts=set(op.get('caption_ids') or [])
+            if {*wanted,*texts}-{i.id for i in stage.timeline}-{c.id for c in stage.captions}:raise ValueError('Unknown clip or caption ID')
+            items=bulk_edits._with_links(stage,[i for i in stage.timeline if i.id in wanted]) if op.get('linked',True) else [i for i in stage.timeline if i.id in wanted]
+            ids={i.id for i in items}
+            if not stage.track_states.get('subtitle_1',{}).get('locked'):texts|={c.id for c in stage.captions if c.audio_link.get('clip') in ids}
+            asset,clips=create(stage,ids,texts,str(op.get('name') or 'Compound Clip'))
+            created.extend(c.id for c in clips)
+            report.append(dict(op='create_compound',media_id=asset.id,clip_ids=[c.id for c in clips],clips_inside=len(ids),captions_inside=len(texts)))
+        elif kind=='rename_compound':report.append(dict(op='rename_compound',**bulk_edits.rename_compound(stage,op.get('id') or op.get('media_id') or '',op.get('name'))))
+        elif kind in {'add','update','remove'}:
             collection=op.get('collection')
             if collection not in {'timeline','captions','transitions'}:raise ValueError('Use timeline, captions, or transitions; import source media with import_media')
             raw=stage.to_dict(); rows=raw[collection]; identifier=op.get('id')
@@ -235,25 +301,11 @@ def edited(project, operations, report=None):
                     base=asdict(Transition(identifier,name,category,track,start,dur,properties=default_transition_properties(name)))
                 merge(base,values); base['id']=identifier; rows.append(base); created.append(identifier)
             else:
-                target=next((x for x in rows if x['id']==identifier),None)
-                if target is None:raise ValueError('Unknown item: '+str(identifier))
-                track_name=target.get('track','subtitle_1')
-                if stage.track_states.get(track_name,{}).get('locked'):raise ValueError('Unlock the track before editing')
-                if kind=='remove':
-                    rows.remove(target)
+                if kind=='update':update_row(stage,raw,collection,identifier,values)
+                else:
+                    target=unlocked_row(stage,raw,collection,identifier); rows.remove(target)
                     if collection=='timeline':
                         raw['transitions']=[t for t in raw['transitions'] if identifier not in (t.get('left_item_id'),t.get('right_item_id'))]
-                else:
-                    if 'id' in values:raise ValueError('Item IDs cannot be changed')
-                    previous=(target.get('text'),copy.deepcopy(target.get('word_timings')),list(target.get('highlighted_words',[]))) if collection=='captions' else None
-                    merge(target,values)
-                    if previous and isinstance(values.get('text'),str) and values['text']!=previous[0] and 'word_timings' not in values:
-                        # A text edit keeps measured timing for unchanged words and estimates the rest inside the old span.
-                        from .caption_words import retime
-                        target['word_timings']=retime(previous[0],previous[1] or [],values['text'])
-                        old_words,new_words=previous[0].split(),values['text'].split(); clean=lambda w:re.sub(r'\W','',w).casefold()
-                        if 'highlighted_words' not in values:
-                            target['highlighted_words']=[i for i in previous[2] if i<len(old_words) and i<len(new_words) and clean(old_words[i])==clean(new_words[i])]
             stage=Project.from_dict(raw)
         elif kind=='settings':
             raw=stage.to_dict(); merge(raw['settings'],values); stage=Project.from_dict(raw)
@@ -268,8 +320,12 @@ def edited(project, operations, report=None):
             if track not in stage.video_tracks+stage.audio_tracks+['subtitle_1']:raise ValueError('Unknown track')
             if 'name' in op:stage.track_names[track]=str(op['name'])
             states=op.get('states',{})
-            if set(states)-{'locked','visible','muted'} or any(not isinstance(v,bool) for v in states.values()):raise ValueError('Invalid track states')
+            if set(states)-{'locked','visible','muted','hidden'} or any(not isinstance(v,bool) for v in states.values()):raise ValueError('Invalid track states')
+            states=dict(states); hidden=states.pop('hidden',None)
+            if hidden is False:stage.show_track(track)
+            if stage.is_hidden(track) and 'locked' in states:stage.track_states[track]['locked_before_hiding']=states.pop('locked')  # Applies once it is shown.
             stage.track_states.setdefault(track,{}).update(states)
+            if hidden:stage.hide_track(track)
         elif kind=='duplicate_track':created.append(stage.duplicate_track(op['track']))
         elif kind=='move_track':
             if not stage.move_track(op['track'],int(op['direction'])):raise ValueError('Track cannot move there')
@@ -408,6 +464,7 @@ def edited(project, operations, report=None):
             raw=stage.to_dict(); raw['transitions'].append(asdict(new_trans))
             stage=Project.from_dict(raw); created.append(trans_id)
         else:raise ValueError('Unknown edit operation: '+str(kind))
+    settle()
     validate(stage)
     # A batch may unlock a track first, but must not silently add into locked lanes.
     previous={i.id:i for i in project.timeline}
@@ -415,7 +472,8 @@ def edited(project, operations, report=None):
         if stage.track_states.get(i.track,{}).get('locked') and (i.id not in previous or i!=previous[i.id]):raise ValueError('Destination track is locked')
     previous_captions={c.id:c for c in project.captions}
     if stage.track_states.get('subtitle_1',{}).get('locked'):
-        if any(c.id not in previous_captions or c!=previous_captions[c.id] for c in stage.captions):raise ValueError('Destination track is locked')
+        def placed(c):return {k:v for k,v in asdict(c).items() if k!='audio_link'}
+        if any(c.id not in previous_captions or placed(c)!=placed(previous_captions[c.id]) for c in stage.captions):raise ValueError('Destination track is locked')
     previous_transitions={t.id:t for t in project.transitions}
     for t in stage.transitions:
         if stage.track_states.get(t.track,{}).get('locked') and (t.id not in previous_transitions or t!=previous_transitions[t.id]):raise ValueError('Destination track is locked')
@@ -600,7 +658,7 @@ class EditorAPI:
         w=self.w
         result=dict(name=w.project.name,revision=revision(w.project),playhead=w.project.playhead,duration=w.project.duration,
             selected_ids=sorted(w.timeline.selected_ids),caption_ids=sorted(w.timeline.selected_caption_ids),
-            selected_transition_id=getattr(w.timeline,'selected_transition_id',''),
+            selected_transition_id=getattr(w.timeline,'selected_transition_id',''),hidden_tracks=w.project.hidden_tracks(),
             background_tasks=sum(not getattr(job,'maintenance',False) for job in w._workers),page={0:'Edit',1:'Deliver'}.get(w.current_page,'Edit'),jobs=self.call_get_jobs())
         if section not in ('all','summary','diagnostics','captions'):raise ValueError('Unknown state section; use all, summary, diagnostics or captions.')
         for bound in (start,end):
@@ -608,6 +666,8 @@ class EditorAPI:
         if detail not in ('compact','full'):raise ValueError('detail must be compact or full')
         if section=='all':
             project=w.project.to_dict(); styles=[]
+            for row in project['timeline']:
+                if row.get('hidden_captions'):row['hidden_captions']=len(row['hidden_captions'])  # Trimmed away with the clip.
             if start is not None or end is not None:
                 lo=0.0 if start is None else start; hi=float('inf') if end is None else end
                 project['timeline']=[row for row in project['timeline'] if row['start']+row['duration']>lo and row['start']<hi]
@@ -620,7 +680,7 @@ class EditorAPI:
             for caption in project['captions']:
                 style=caption.pop('style'); 
                 if style not in styles:styles.append(style)
-                caption['style_id']=styles.index(style); timings=caption.pop('word_timings',[]); caption['timed_words']=len(timings)
+                caption['style_id']=styles.index(style); caption['linked_clip']=caption.pop('audio_link',{}).get('clip',''); timings=caption.pop('word_timings',[]); caption['timed_words']=len(timings)
             project['caption_styles']=styles
             project['captions_note']='Compact: style_id indexes caption_styles; use get_state section=captions for full captions with word timings.'
             result['project']=project
@@ -630,7 +690,7 @@ class EditorAPI:
                 if (start is None or caption['end']>start) and (end is None or caption['start']<end):
                     style=caption.pop('style')
                     if style not in styles:styles.append(style)
-                    caption['style_id']=styles.index(style); rows.append(caption)
+                    caption['style_id']=styles.index(style); caption['linked_clip']=caption.pop('audio_link',{}).get('clip',''); rows.append(caption)
             result.update(captions=rows,caption_styles=styles,subtitle_style=full['subtitle_style'],
                           captions_note='style_id indexes caption_styles; word_timings are seconds relative to each caption start.')
         if section=='diagnostics' and getattr(w,'event_monitor',None):
@@ -661,7 +721,16 @@ class EditorAPI:
         import inspect
         return dict(editor_guide=dict(tool='get_editor_guide',sections=['all',*GUIDE_SECTIONS],scope='Technical MCP context only; no personal preferences or conversation memory.'),effects=CATALOG,transitions=TRANSITION_SUBSECTIONS,graphics=list(GRAPHICS_CATALOG.keys()),commands={name:str(inspect.signature(getattr(self.w,name))) for name in COMMANDS},fields={c.__name__:{f.name:str(f.type) for f in fields(c)} for c in (ProjectSettings,TimelineItem,MediaItem,Caption,CaptionStyle,Crop,Transform)},
             operations={'add/update/remove':'collection: timeline|captions|transitions, id, values (partial fields; nested dictionaries merge). New timeline entries default to title; media clips require role=normal and media_id; transitions require name, duration, track.',
-                'settings/subtitle_style':'values: partial fields','rename_project':'name','add_track':'kind: video|audio','track':'track, optional name, states: locked/visible/muted',
+                'settings/subtitle_style':'values: partial fields','rename_project':'name','add_track':'kind: video|audio','track':'track, optional name, states: locked/visible/muted/hidden (a hidden layer still plays and exports, but is out of view and protected from edits; locked set while hidden applies once shown)',
+                "move":"delta, and either ids and/or caption_ids, or from (everything starting at or after that timeline second, optionally only on tracks, which may include subtitle_1). linked (default true, ids mode) adds linked clips; transitions and captions linked to a moved clip go along. Refused when it would cover anything outside the move unless overwrite=true",
+                "insert_space":"at, duration, optional tracks: splits what crosses that time and moves everything after it later. Locked tracks stay (listed in details)",
+                "close_gaps":"track, optional start, end, max_gap, overwrite: closes the empty stretches between clips of that one layer; linked clips and linked captions follow, holes inside linked audio (cut words) stay. For gaps across the whole timeline use editor_command delete_gaps",
+                "duplicate":"ids and/or caption_ids, optional start for the earliest copy (default right after the originals), linked (default true), overwrite. Linked captions are copied too; details.id_map maps originals to copies",
+                "update_many":"collection (default timeline), ids with one values object for all, or rows: [{id, values}]",
+                "link_captions":"caption_ids, unlink: make captions follow the audio playing under them, or stop. Setting a caption start or end directly also unlinks it",
+                "create_compound":"ids, caption_ids, name, linked (default true): nests the clips and their linked captions; details return media_id and clip_ids",
+                "rename_compound":"id (compound clip or media ID), name",
+                
                 'duplicate_track/delete_track':'track','move_track':'track, direction: -1|1','split':'ids, at, linked (default true)',
                 'trim':'ids, delta, edge: left|right','link':'ids, unlink','insert_media':'ids (media pool IDs), start, track',
                 'insert_clip':'media_id, track, start, duration, in_point, role, gain_db, effects, crop, transform; with_audio (video media only) also adds its linked source_audio clip on audio_track (default first unlocked audio track, optional audio_id)',
@@ -953,7 +1022,11 @@ class EditorAPI:
         return self._motion_edit(revision,item_id,lambda data:update(data,properties))
     def call_get_timeline_summary(self):
         p=self.w.project
+        def lane(track):
+            state=p.track_states.get(track,{})
+            return {'track':track,'name':p.track_names.get(track,track),'locked':bool(state.get('locked')),'hidden':p.is_hidden(track)}
         summary={
+            'hidden_tracks':p.hidden_tracks(),
             'project_name':p.name,
             'duration':round(p.duration,3),
             'playhead':round(p.playhead,3),
@@ -968,8 +1041,7 @@ class EditorAPI:
             clips=[i for i in p.timeline if i.track==track]
             clips.sort(key=lambda x:x.start)
             summary['video_tracks'].append({
-                'track':track,
-                'name':p.track_names.get(track,track),
+                **lane(track),
                 'clips':[{
                     'id':c.id,
                     'start':round(c.start,2),
@@ -985,8 +1057,7 @@ class EditorAPI:
             clips=[i for i in p.timeline if i.track==track]
             clips.sort(key=lambda x:x.start)
             summary['audio_tracks'].append({
-                'track':track,
-                'name':p.track_names.get(track,track),
+                **lane(track),
                 'clips':[{
                     'id':c.id,
                     'start':round(c.start,2),
@@ -1004,7 +1075,8 @@ class EditorAPI:
                 'start':round(c.start,2),
                 'end':round(c.end,2),
                 'text':c.text,
-                'is_hook':c.is_hook
+                'is_hook':c.is_hook,
+                'linked_clip':c.audio_link.get('clip','')
             })
         for t in sorted(p.transitions,key=lambda x:x.start):
             summary['transitions'].append({
@@ -1246,7 +1318,7 @@ class EditorAPI:
         running=[j for j in every if j.get('state') in ('Running','Cancelling')]
         done=[j for j in every if j.get('state') not in ('Running','Cancelling')]
         tasks=running+[compact(j) for j in done[-finished:]] if finished else running
-        return dict(tasks=tasks,older_finished=max(0,len(done)-finished),renders=[dict(id=j.setdefault('assistant_id',uid()),state=j['state'],path=j['output'],elapsed=elapsed(j),error=j.get('error','')) for j in self.w.delivery.jobs],
+        return dict(tasks=tasks,older_finished=max(0,len(done)-finished),renders=[dict(id=j.setdefault('assistant_id',uid()),state=j['state'],path=j['output'],elapsed=elapsed(j),error=j.get('error',''),**(dict(notice=j['notice']) if j.get('notice') else {})) for j in self.w.delivery.jobs],
                     rendering=self.w.delivery.running,progress=self.w.delivery.progress.value())
     def call_seek(self,seconds):
         if not isinstance(seconds,(int,float)) or not math.isfinite(seconds) or seconds<0:raise ValueError('Invalid seek time')

@@ -3,6 +3,7 @@ import os,sys,unittest,gc,faulthandler
 from pathlib import Path
 ROOT=Path(__file__).resolve().parents[1]; sys.path.insert(0,str(ROOT))
 os.environ.setdefault("QT_QPA_PLATFORM","offscreen")
+os.environ["KINETIC_CUT_SILENT"]="1"  # Tests are never audible.
 os.environ.setdefault("KINETIC_CUT_HOME",str(ROOT/"build/unit-test-home"))
 from PySide6.QtWidgets import QApplication,QWidget
 from PySide6.QtCore import QEvent,QThreadPool

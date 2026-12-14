@@ -201,6 +201,8 @@ def _source_frames(project,item,ffmpeg,cancel,source_crop=None):
         # Convert before cropping: RGBA preserves exact odd-pixel QRect bounds,
         # whereas subsampled YUV crop filters can round them to even dimensions.
         filters+=f',format=rgba,crop={width}:{height}:{x}:{y}:exact=1'
+    from .matte import packed,unpack_filter
+    if packed(media.path):filters=unpack_filter()+','+filters
     command=[ffmpeg,'-v','error','-ss',str(item.in_point),'-i',media.path,'-t',str(item.source_duration),'-vf',filters,'-an','-pix_fmt','rgba','-f','rawvideo','pipe:1']
     with tempfile.TemporaryFile() as log:
         process=popen(command,stdout=subprocess.PIPE,stderr=log);job=ChildJob(process)

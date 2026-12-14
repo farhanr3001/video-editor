@@ -1,6 +1,8 @@
 """Keep existing players on the output selected for this app by the OS."""
+import os
 from PySide6.QtMultimedia import QAudioOutput as _QAudioOutput, QMediaDevices
 from PySide6.QtCore import QCoreApplication
+from .qt_threads import settle_notify
 
 
 def system_output_devices():
@@ -10,7 +12,7 @@ def system_output_devices():
     app = QCoreApplication.instance()
     devices = getattr(app, '_kinetic_output_devices', None)
     if devices is None:
-        devices = QMediaDevices(app)
+        devices = settle_notify(QMediaDevices(app))
         app._kinetic_output_devices = devices
     return devices
 
@@ -27,8 +29,23 @@ class QAudioOutput(_QAudioOutput):
 
     def __init__(self, parent=None):
         super().__init__(parent)
+        # Qt's decoder threads connect to and disconnect from this output.
+        settle_notify(self)
+        # Automated checks must never be audible: the editor keeps and reports its
+        # normal volume, while the device itself stays at zero.
+        self._silent = os.environ.get('KINETIC_CUT_SILENT') == '1'
+        self._wanted = 1.
+        if self._silent:
+            super().setVolume(0.)
         self._devices = system_output_devices()
         self._devices.audioOutputsChanged.connect(self._follow_system_output)
+
+    def setVolume(self, value):
+        self._wanted = value
+        super().setVolume(0. if self._silent else value)
+
+    def volume(self):
+        return self._wanted if self._silent else super().volume()
 
     def _follow_system_output(self):
         device = QMediaDevices.defaultAudioOutput()

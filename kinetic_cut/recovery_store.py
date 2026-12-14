@@ -20,12 +20,18 @@ def managed_regular(path):
         return all(not parent.is_symlink() and not getattr(parent.lstat(),'st_file_attributes',0)&0x400 for parent in path.parents)
     except OSError:return False
 
+_written={}  # latest file -> its stamp and fingerprint, as this process left it
+
+def stamp(path):
+    try:state=path.stat();return state.st_size,state.st_mtime_ns
+    except OSError:return None
+
 def atomic(path,body):
     if path.is_symlink() or any(p.is_symlink() for p in path.parents):raise ValueError('Unsafe recovery storage')
     path.parent.mkdir(parents=True,exist_ok=True)
     pending=path.with_suffix(path.suffix+'.pending')
     with pending.open('w',encoding='utf-8') as stream:
-        json.dump(body,stream,separators=(',',':'));stream.flush();os.fsync(stream.fileno())
+        stream.write(body if isinstance(body,str) else json.dumps(body,separators=(',',':')));stream.flush();os.fsync(stream.fileno())
     pending.replace(path)
 
 def session(register=True):
@@ -55,28 +61,33 @@ def save(document,token):
     if not marker.is_file():
         import psutil
         atomic(marker,dict(pid=os.getpid(),created=psutil.Process().create_time()))
-    body=document.to_dict();origin=body.get('path','')
+    from .project_timelines import digest,document_text,row_text
+    body=document.to_dict(parked=False);origin=body.get('path','')
     identity=os.path.normcase(os.path.abspath(origin)) if origin else str(body.get('created_at'))
     key=hashlib.sha256(identity.encode()).hexdigest()[:24]
     folder=root()/token/key;latest=folder/'latest.kcut'
-    comparable=copy.deepcopy(body)
-    for field in ('playhead','modified_at','render_history'):comparable.pop(field,None)
+    comparable={k:v for k,v in body.items() if k not in ('playhead','modified_at','render_history')}
+    comparable['other_timelines']=[digest(row,True) for row in document.other_timelines]
     fingerprint=hashlib.sha256(json.dumps(comparable,sort_keys=True).encode()).hexdigest()
     now=time.time();previous=None
     if regular(latest):
-        try:previous=json.loads(latest.read_text(encoding='utf-8'))
-        except (OSError,ValueError):pass
-    if previous and previous.get('_recovery',{}).get('fingerprint')==fingerprint:return latest
+        known=_written.get(str(latest))
+        if known and known[0]==stamp(latest):previous=known[1]
+        else:
+            try:previous=json.loads(latest.read_text(encoding='utf-8')).get('_recovery',{}).get('fingerprint') or 'unknown'
+            except (OSError,ValueError,AttributeError):pass
+    if previous==fingerprint:return latest
     # At most one historical checkpoint every five minutes; latest still saves
     # at the normal autosave cadence. No age-based removal of recovery history.
     archived=folder/'archive-clock.json'
     try:last=json.loads(archived.read_text())['time']
     except (OSError,ValueError,KeyError):last=0
     if previous and now-last>=300:
-        atomic(folder/(str(time.time_ns())+'.kcut'),previous);atomic(archived,dict(time=now))
+        atomic(folder/(str(time.time_ns())+'.kcut'),latest.read_text(encoding='utf-8'));atomic(archived,dict(time=now))
     body['portable_media']=False
     body['_recovery']=dict(session=token,source=origin,time=now,fingerprint=fingerprint)
-    atomic(latest,body);return latest
+    atomic(latest,document_text(body,[row_text(row,remembered=True) for row in document.other_timelines]))
+    _written[str(latest)]=(stamp(latest),fingerprint);return latest
 
 def entries(include_legacy=True):
     paths=list(root().glob('*/*/*.kcut'))

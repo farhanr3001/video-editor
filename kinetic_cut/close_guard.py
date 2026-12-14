@@ -5,9 +5,9 @@ DIAGNOSTIC_CLEANUP = False
 
 
 def document_key(project):
-    data = project.to_dict()
+    from .project_timelines import digest
+    data = project.to_dict(parked=False)
     def clean(body):
-        for timeline in body.get('other_timelines',[]):clean(timeline['data'])
         for field in ('modified_at', 'playhead', 'path', 'render_history'):
             body.pop(field, None)
         for media in body.get('media', []):
@@ -17,6 +17,7 @@ def document_key(project):
                 media.pop('path', None)  # Regenerated preview, not the source.
                 clean(media['compound'])
     clean(data)
+    data['other_timelines'] = [digest(row) for row in project.other_timelines]
     return json.dumps(data, sort_keys=True, default=str)
 
 

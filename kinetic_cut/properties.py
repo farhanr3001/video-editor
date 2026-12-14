@@ -22,6 +22,7 @@ from .media import probe
 from .transitions import Transition, default_transition_properties, TRANSITION_ICONS
 from .caption_templates import CAPTION_TEMPLATES
 from .caption_style_dialog import TemplateCardWidget
+from .qt_threads import settle_notify
 
 
 class ValueRow(QWidget):
@@ -279,6 +280,9 @@ class PropertiesPanel(QWidget):
         self.effect_amount=ValueRow(0,100,100,1); self.effect_amount.edited.connect(lambda value,delta:self.edit_effect("amount",value)); amount_layout.addRow("Strength (%)",self.effect_amount); root.addWidget(self.effect_amount_panel)
         from .voice_ui import VoiceControls
         self.voice_panel=VoiceControls(self); root.addWidget(self.voice_panel)
+
+        from .attached_image_ui import AttachedImageControls
+        self.attached_panel=AttachedImageControls(self);root.addWidget(self.attached_panel)
 
         from .creative_ui import CreativeControls
         self.creative_panel=CreativeControls(self);root.addWidget(self.creative_panel)
@@ -617,6 +621,7 @@ class PropertiesPanel(QWidget):
         self.enhance_panel.refresh(effect)
         self.voice_panel.refresh(effect)
         self.creative_panel.refresh(effect)
+        self.attached_panel.refresh(effect)
         tracking=bool(effect and effect.get('name')=='Object Tracking')
         self.tracking_panel.setVisible(tracking)
         self.vision_reanalyse.hide()
@@ -624,7 +629,7 @@ class PropertiesPanel(QWidget):
         if not effect:
             self.vfx_panel.hide(); return
         from .creative_effects import NAMES as CREATIVE_NAMES
-        if effect.get('name') in CREATIVE_NAMES:
+        if effect.get('name') in CREATIVE_NAMES or effect.get('name')=='Attach Image':
             self.vfx_panel.hide();self.effect_detail.hide();self.key_panel.hide();self.effect_amount_panel.hide();self.effect_note.hide()
             previous=self.updating;self.updating=True
             self.effect_enabled.setText(effect['name']);self.effect_enabled.setChecked(effect.get('enabled',True));self.updating=previous;return
@@ -1391,7 +1396,7 @@ class PropertiesPanel(QWidget):
         if request["preview"]:
             if self.item_id != item.id:return
             if not hasattr(self,"_tts_preview_player"):
-                self._tts_preview_player=QMediaPlayer(self)
+                self._tts_preview_player=settle_notify(QMediaPlayer(self))
                 self._tts_preview_output=QAudioOutput(self)
                 self._tts_preview_player.setAudioOutput(self._tts_preview_output)
                 self._tts_preview_player.playbackStateChanged.connect(self._on_title_preview_state)

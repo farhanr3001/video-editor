@@ -22,6 +22,7 @@ from .controls import SafeComboBox
 from .dialog_jobs import RetainedThread
 from .icons import lucide_icon
 from .tts import VOICES, DEFAULT_VOICE, synthesize_speech
+from .qt_threads import settle_notify
 
 
 class _SynthesisWorker(QObject):
@@ -79,7 +80,7 @@ class TTSDialog(QDialog):
         self.resize(580, 620)
         self.setWindowFlags(self.windowFlags() & ~Qt.WindowContextHelpButtonHint)
 
-        self._preview_player = QMediaPlayer(self)
+        self._preview_player = settle_notify(QMediaPlayer(self))
         self._audio_output = QAudioOutput(self)
         self._preview_player.setAudioOutput(self._audio_output)
         self._preview_player.playbackStateChanged.connect(self._on_player_state_changed)

@@ -76,6 +76,15 @@ V vertex(uint id:SV_VertexID){
 }
 float4 samplePixel(float2 uv){return image.SampleLevel(sampleImage,uv,0);}
 float4 copyPixel(V v):SV_Target{return samplePixel(crop.xy+v.uv*crop.zw);}
+// A transparent movie is packed as picture over black above, coverage below.
+float4 packPixel(V v):SV_Target{
+ if(v.uv.y<.5)return float4(samplePixel(float2(v.uv.x,v.uv.y*2)).rgb,1);
+ return float4(samplePixel(float2(v.uv.x,v.uv.y*2-1)).aaa,1);
+}
+float4 unpackPixel(V v):SV_Target{
+ float3 c=samplePixel(float2(v.uv.x,v.uv.y*.5)).rgb;float a=saturate((samplePixel(float2(v.uv.x,.5+v.uv.y*.5)).g-.01)*1.0204);
+ return a>0?float4(saturate(c/a),a):float4(0,0,0,0);
+}
 float4 blurPixel(V v):SV_Target{
  float4 c=samplePixel(v.uv);float total=1;
  for(int n=1;n<=16;n++){float x=n*3./16.;float w=exp(-.5*x*x);float2 d=direction.xy*x;c+=(samplePixel(v.uv+d)+samplePixel(v.uv-d))*w;total+=2*w;}
@@ -7835,7 +7844,8 @@ float4 placeLayer(V v,bool advanced){
  c.a*=mask;
  if(extra.w>.5){
   float3 mixed=extra.w<1.5?saturate(under.rgb+c.rgb):extra.w<2.5?under.rgb*c.rgb:1-(1-under.rgb)*(1-c.rgb);
-  return float4(lerp(under.rgb,mixed,c.a),1);
+  float3 blended=lerp(under.rgb,mixed,c.a);
+  return float4(blended,max(under.a,max(blended.r,max(blended.g,blended.b))));
  }
  c.rgb*=c.a;return c;
 }
@@ -7851,7 +7861,7 @@ public:
     ComPtr<IMFDXGIDeviceManager> manager;
     ComPtr<ID3D11VideoDevice> video;ComPtr<ID3D11VideoContext> videoContext;
     ComPtr<ID3D11VertexShader> vertex;
-    ComPtr<ID3D11PixelShader> copy,blur,place,matrix,mix,grade,mask,sharp,key,colourGrade,placeGrade;
+    ComPtr<ID3D11PixelShader> copy,blur,place,matrix,mix,grade,mask,sharp,key,colourGrade,placeGrade,pack,unpack;
     std::map<int,ComPtr<ID3D11PixelShader>> creativeShaders;
     std::map<int,ComPtr<ID3D11PixelShader>> transitionShaders;
     ComPtr<ID3D11Buffer> constants;
@@ -7875,7 +7885,7 @@ public:
         UINT token;hr(MFCreateDXGIDeviceManager(&token,&manager),"Create DXGI manager");hr(manager->ResetDevice(device.Get(),token),"Bind DXGI device");
         auto code=compile("vertex","vs_5_0");hr(device->CreateVertexShader(code->GetBufferPointer(),code->GetBufferSize(),nullptr,&vertex),"Create vertex shader");
         auto pixel=[&](const char* name,ComPtr<ID3D11PixelShader>& output){auto b=compile(name,"ps_5_0");hr(device->CreatePixelShader(b->GetBufferPointer(),b->GetBufferSize(),nullptr,&output),name);};
-        pixel("copyPixel",copy);pixel("blurPixel",blur);pixel("placePixel",place);pixel("matrixPixel",matrix);pixel("mixPixel",mix);pixel("gradePixel",grade);pixel("maskPixel",mask);pixel("sharpPixel",sharp);pixel("keyPixel",key);
+        pixel("copyPixel",copy);pixel("blurPixel",blur);pixel("placePixel",place);pixel("matrixPixel",matrix);pixel("mixPixel",mix);pixel("gradePixel",grade);pixel("maskPixel",mask);pixel("sharpPixel",sharp);pixel("keyPixel",key);pixel("packPixel",pack);pixel("unpackPixel",unpack);
         D3D11_BUFFER_DESC buffer{};buffer.ByteWidth=sizeof(Params);buffer.Usage=D3D11_USAGE_DEFAULT;buffer.BindFlags=D3D11_BIND_CONSTANT_BUFFER;
         hr(device->CreateBuffer(&buffer,nullptr,&constants),"Create shader constants");
         D3D11_SAMPLER_DESC sampler{};sampler.Filter=D3D11_FILTER_MIN_MAG_MIP_LINEAR;sampler.MaxLOD=D3D11_FLOAT32_MAX;
@@ -8132,7 +8142,7 @@ public:
 };
 
 extern "C" __declspec(dllexport) void kc_export_set_cpu_reader(CpuRead callback){cpuRead=callback;}
-extern "C" __declspec(dllexport) unsigned kc_export_abi(){return 6;}
+extern "C" __declspec(dllexport) unsigned kc_export_abi(){return 7;}
 static int exportJob(const wchar_t* jobPath){
     QString status;bool com=false,mf=false;
     try{
@@ -8142,8 +8152,10 @@ static int exportJob(const wchar_t* jobPath){
         {
             Gpu gpu;unsigned width=unsigned(val(job,"width",1080)),height=unsigned(val(job,"height",1920));double fps=val(job,"fps",60),duration=val(job,"duration");
             if(fps<1||fps>240||duration<=0||!std::isfinite(duration))throw std::runtime_error("Invalid export duration or frame rate");
-            auto target=gpu.texture(width,height);Encoder encoder(gpu,target,job["output"].toString(),unsigned(val(job,"fps_num",60)),unsigned(val(job,"fps_den",1)),unsigned(val(job,"bitrate",15000000)),job["quality"].toString()=="auto",job["codec"].toString()=="h265");
-            std::map<QString,std::unique_ptr<Source>> readers;std::map<QString,Texture> images;
+            auto target=gpu.texture(width,height);
+            const bool matte=job["matte"].toBool();Texture packed;if(matte)packed=gpu.texture(width,height*2);
+            Encoder encoder(gpu,matte?packed:target,job["output"].toString(),unsigned(val(job,"fps_num",60)),unsigned(val(job,"fps_den",1)),unsigned(val(job,"bitrate",15000000)),job["quality"].toString()=="auto",job["codec"].toString()=="h265");
+            std::map<QString,std::unique_ptr<Source>> readers;std::map<QString,Texture> images,unpacked;
             std::map<QString,std::vector<Texture>> intermediates;
             std::map<QString,std::pair<Texture,Texture>> blurSurfaces;
             std::map<QString,std::pair<Texture,Texture>> keySurfaces;
@@ -8165,7 +8177,7 @@ static int exportJob(const wchar_t* jobPath){
             unsigned frames=unsigned(std::ceil(duration*fps-1e-7));auto started=Clock::now();
             for(unsigned n=0;n<frames;n++){
                 if(!cancel.isEmpty()&&QFile::exists(cancel))throw std::runtime_error("Export cancelled");
-                float black[4]={0,0,0,1};gpu.context->ClearRenderTargetView(target.rtv.Get(),black);Texture* composed=&target;double at=n/fps;
+                float black[4]={0,0,0,matte?0.f:1.f};gpu.context->ClearRenderTargetView(target.rtv.Get(),black);Texture* composed=&target;double at=n/fps;
                 while(startCursor<starts.size()&&val(layers[starts[startCursor]],"start")<=at+1e-9)active.insert(starts[startCursor++]);
                 while(endCursor<ends.size()&&val(layers[ends[endCursor]],"end")<=at+1e-9)active.erase(ends[endCursor++]);
                 std::set<QString> wantedIds,wantedReaders;
@@ -8198,6 +8210,14 @@ static int exportJob(const wchar_t* jobPath){
                         double initial=layer.contains("pair")?seconds:val(layer,"in_point");
                         try{if(created&&!exact)readers[key]->frame(initial);source=exact?&readers[key]->frameAbsolute(seconds):&readers[key]->frame(seconds);bt709=readers[key]->is709();}
                         catch(const std::exception&){if(!dynamic_cast<Reader*>(readers[key].get()))throw;readers[key]=std::make_unique<CpuSource>(gpu,path,key);if(!exact)readers[key]->frame(initial);source=exact?&readers[key]->frameAbsolute(seconds):&readers[key]->frame(seconds);bt709=readers[key]->is709();}
+                    }
+                    if(layer["matte"].toBool()){
+                        // The compatibility decoder already returns straight RGBA.
+                        QString key=path+"|"+layer["clock"].toString();
+                        if(dynamic_cast<Reader*>(readers[key].get())){
+                            if(!unpacked.count(key))unpacked.emplace(key,gpu.texture(source->width,source->height/2));
+                            Params u{};gpu.draw(unpacked.at(key),*source,gpu.unpack.Get(),u);source=&unpacked.at(key);
+                        }
                     }
                     auto keys=layer["keys"].toArray();
                     if(!keys.isEmpty()){
@@ -8343,8 +8363,10 @@ static int exportJob(const wchar_t* jobPath){
                 for(auto i=blurSurfaces.begin();i!=blurSurfaces.end();)if(!usedBlur.count(i->first))i=blurSurfaces.erase(i);else ++i;
                 for(auto i=images.begin();i!=images.end();)if(!usedImages.count(i->first))i=images.erase(i);else ++i;
                 for(auto i=readers.begin();i!=readers.end();)if(!usedReaders.count(i->first))i=readers.erase(i);else ++i;
+                for(auto i=unpacked.begin();i!=unpacked.end();)if(!usedReaders.count(i->first))i=unpacked.erase(i);else ++i;
                 for(auto i=intermediates.begin();i!=intermediates.end();)if(!usedIntermediates.count(i->first))i=intermediates.erase(i);else ++i;
                 if(composed!=&target)gpu.context->CopyResource(target.image.Get(),composed->image.Get());
+                if(matte){Params m{};gpu.draw(packed,target,gpu.pack.Get(),m);}
                 gpu.context->Flush();encoder.frame(n);
                 if(n%30==0||n+1==frames){double elapsed=std::chrono::duration<double>(Clock::now()-started).count();saveJson(status,QJsonObject{{"state",n+1==frames?"Complete":"Rendering"},{"frame",int(n+1)},{"frames",int(frames)},{"elapsed",elapsed},{"decoded_gpu",int(gpu.decodedGpu)},{"decoded_cpu",int(gpu.decodedCpu)},{"reused_cpu",int(gpu.reusedCpu)},{"composition","Direct3D11 GPU"},{"encoder","NVENC D3D11 texture"},{"adapter",gpu.adapterName},{"decoder","Media Foundation D3D11 textures / PyAV compatibility"}});}
             }

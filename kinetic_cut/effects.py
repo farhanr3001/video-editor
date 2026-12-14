@@ -31,7 +31,7 @@ CATALOG = {
     "Colour": ["Black & White", "Light Boost", "Cinematic Contrast", "Warm Tone", "Cool Tone", "Sepia", "Channel Swap"],
     "Titles": ["Text", "Headline"],
     "Audio": [*VOICE_NAMES, "Noise Clean", "Voice Clarity", "Low Cut", "Auto Duck", "Fade In / Out", "Cut curse words", "Remove Silence", "Vocal Only"],
-    "Graphics": ["Motion Composition", *PRESETS, "Circle", "Pointing Arrow", "Square", "Rectangle", "Timer / Countdown", "Speech Bubble / Quote Card", "Progress Bar", "Callout Badge"],
+    "Graphics": ["Attach Image", "Motion Composition", *PRESETS, "Circle", "Pointing Arrow", "Square", "Rectangle", "Timer / Countdown", "Speech Bubble / Quote Card", "Progress Bar", "Callout Badge"],
 }
 # Browser-only grouping: keep the established Face Filters catalog and effect
 # names intact so saved projects, drag/drop, and automation remain compatible.
@@ -42,7 +42,8 @@ FACE_FILTER_SUBSECTIONS = {
     "Masks": ("AR Plague Mask",),
 }
 TITLES = set(CATALOG["Titles"])
-GRAPHICS = set(CATALOG["Graphics"])
+# Added to a clip like any other effect; every other Graphics entry is a timeline item.
+GRAPHICS = set(CATALOG["Graphics"]) - {"Attach Image"}
 
 EFFECT_ICONS = {
     **{name:"sparkles" for name in CREATIVE_NAMES},
@@ -56,6 +57,7 @@ EFFECT_ICONS = {
     "AR Pixel Glasses": "smile",
     "Custom Face": "smile",
     # Graphics
+    "Attach Image": "image-plus",
     "Motion Composition": "layers",
     "Circle": "circle",
     "Pointing Arrow": "arrow-up-right",
@@ -121,6 +123,7 @@ DESCRIPTIONS = {
     "AI Enhance": "Optional local temporal video restoration. Prepare enhanced frames in the background; preserve crop, placement and audio. Model downloads always require confirmation.",
     **{name:info['description'] for name,info in PRESETS.items()},
     **VOICE_DESCRIPTIONS,
+    "Attach Image": "Pin a picture, such as a logo, to a clip. It follows the clip's bottom line through zooms and moves, keeps its own size and never leaves the frame. The last picture is reused.",
     "Object Tracking": "Follow a selected region with censor blur, pixelation, a censor bar, arrows, outlines, labels, an image or a following crop. Analyse locally and refine with correction points.",
     **TRANSITION_DESCRIPTIONS,
     # Visual FX - Zooms
@@ -185,11 +188,11 @@ DESCRIPTIONS = {
     "AR Plague Mask": "A textured 3D plague mask and hat follow face yaw, pitch, size and roll. Locally rendered model views make the side of the beak visible on head turns. Requires local face analysis.",
     "AR Pixel Glasses": "3D pixel glasses follow face yaw, pitch, size and roll; their modeled frame and arms are visible as the head turns. Requires local face analysis.",
     "Custom Face": "Locally track this clip's facial mesh, then adjust face, eyes, nose and mouth in a clip-only preview. Optional skin tint preserves source texture. Customize again in this inspector; Cancel keeps the clip unchanged.",
-    "Vocal Only": "Optional local download on first use. Separate vocals from this audio clip, save an MP3 and optionally replace its timeline audio. Source video and original files stay unchanged.",
+    "Vocal Only": "Optional local download on first use. Separate vocals from this audio clip, save it and replace the timeline audio, for one clip or every clip cut from the same audio. Runs on an NVIDIA graphics card through the AI Enhance (CUDA) component. Source video and original files stay unchanged.",
     "Chroma Key": "Make a selected colour transparent. Sample the original clip with the eyedropper; adjust similarity and edge softness.",
     "Green Screen": "Chroma key preset for a bright green (#00ff00) screen. Sample your actual screen for the cleanest result.",
-    "Cut curse words": "Recognize common English curse words locally and cut them from this audio clip, leaving gaps. Requires word-timed Whisper recognition; review results.",
-    "Remove Silence": "Remove dead air from aligned, linked video and audio clips and pack their retained sections locally. Other clips stay in place.",
+    "Cut curse words": "Drop on an audio clip. Cuts only the curse words out of that audio layer; video and timing do not move. Listen back: speech recognition can miss a word.",
+    "Remove Silence": "Drop on an audio clip. Cuts the dead space out of it and every clip linked to it, then joins the pieces. Nothing to set up.",
     "Gaussian Blur": "Adjustable horizontal and vertical blur with a blend control.",
     "Circle Facecam": "Mask a webcam or reaction layer into a circle.",
     "Black & White": "A crisp monochrome colour preset.",
@@ -237,6 +240,9 @@ def compatible(name, item, project):
         media=project.media_by_id(item.media_id)
         return bool(media and media.kind=='video' and item.track in project.video_tracks and item.role not in {'title','graphic'})
     if name in CREATIVE_NAMES:
+        media=project.media_by_id(item.media_id)
+        return bool(media and media.kind in {'video','image'} and item.track in project.video_tracks and item.role not in {'title','graphic'})
+    if name=='Attach Image':
         media=project.media_by_id(item.media_id)
         return bool(media and media.kind in {'video','image'} and item.track in project.video_tracks and item.role not in {'title','graphic'})
     if name=='AI Enhance':

@@ -392,6 +392,10 @@ class _Frames:
 
     def _gray(self, frame):
         import numpy as np
+        from .matte import packed
+        if packed(self.media.path):
+            import av
+            frame = av.VideoFrame.from_ndarray(np.ascontiguousarray(frame.to_ndarray(format="rgb24")[:frame.height // 2]), format="rgb24")
         scale = min(1.0, ANALYSIS_EDGE / max(frame.width, frame.height))
         image = frame.reformat(width=max(2, round(frame.width * scale)),
                                height=max(2, round(frame.height * scale)), format="gray")

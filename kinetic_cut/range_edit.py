@@ -29,6 +29,9 @@ def split_caption_at(caption, at):
             continue
         fragment = Caption(uid(), begin, finish, ' '.join(words[i] for i in chosen), copy.deepcopy(caption.style),
                            caption.is_hook, caption.customize)
+        from .caption_links import carry
+        carry(caption.audio_link, fragment)
+        fragment.highlighted_words = [n for n, i in enumerate(chosen) if i in caption.highlighted_words]
         if timed:
             for i in chosen:
                 word = dict(timed[i], text=words[i])

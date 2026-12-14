@@ -7,7 +7,6 @@ from urllib.request import urlopen
 from kinetic_cut.delivery import WirelessShare
 from kinetic_cut.exporter import write_ass
 from kinetic_cut.model import Caption, Crop, MediaItem, Project, make_vertical_group, uid
-from kinetic_cut.silence import keep_ranges, parse_silences
 
 
 class ProjectTests(unittest.TestCase):
@@ -53,17 +52,6 @@ class ProjectTests(unittest.TestCase):
         self.assertTrue(project.move_track("video_1",1))
         self.assertEqual(project.video_tracks[:2],["video_2","video_1"])
         self.assertEqual(project.track_names[added],"Video 2")
-
-
-class SilenceTests(unittest.TestCase):
-    def test_parse_and_padding(self):
-        text = "[silencedetect] silence_start: 1.0\n[silencedetect] silence_end: 2.0 | silence_duration: 1"
-        silences = parse_silences(text, 4)
-        self.assertEqual(silences, [(1, 2)])
-        self.assertEqual(keep_ranges(silences, 4, .1), [(0, 1.1), (1.9, 4)])
-
-    def test_trailing_silence(self):
-        self.assertEqual(parse_silences("silence_start: 3.2", 5), [(3.2, 5)])
 
 
 class CaptionTests(unittest.TestCase):

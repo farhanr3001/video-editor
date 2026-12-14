@@ -122,11 +122,12 @@ def make_thumbnail(path: str | Path, kind: str, ffmpeg: str = "ffmpeg", *, timeo
                 converted.save(temporary)
         else:
             from .process import run_cancellable
+            from .matte import packed,picture_only
             runner=run_cancellable if cancel_check is not None else run_process
             options=dict(cancel_check=cancel_check) if cancel_check is not None else {}
             result=runner([ffmpeg, "-hide_banner", "-loglevel", "error", "-y", "-ss", "0.5",
                             "-i", str(path), "-frames:v", "1", "-vf",
-                            "scale=320:180:force_original_aspect_ratio=decrease", str(temporary)],
+                            (picture_only()+"," if packed(path) else "")+"scale=320:180:force_original_aspect_ratio=decrease", str(temporary)],
                            check=False, capture_output=True, timeout=timeout,**options)
             if result.returncode:return ""
         if cancel_check and cancel_check():raise InterruptedError('Thumbnail generation cancelled')

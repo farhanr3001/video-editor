@@ -130,7 +130,8 @@ CALLBACK=ctypes.CFUNCTYPE(ctypes.c_int,ctypes.c_wchar_p,ctypes.c_wchar_p,ctypes.
 class Source:
     def __init__(self,path,seconds):
         import av
-        self.movie=av.open(path)
+        from .matte import packed
+        self.matte=packed(path);self.movie=av.open(path)
         try:
             self.stream=self.movie.streams.video[0];self.stream.thread_type='SLICE';self.stream.thread_count=2
             self.origin=float((self.stream.start_time or 0)*self.stream.time_base)
@@ -150,6 +151,9 @@ class Source:
         wanted=seconds+self.phase
         while self.next and self.at(self.next)<=wanted+self.epsilon:self.current=self.next;self.advance()
         self.buffer=self.current.to_ndarray(format='rgba')
+        if self.matte:
+            from .matte import unpack
+            self.buffer=unpack(self.buffer)
         return self.buffer
     def close(self):self.movie.close()
 

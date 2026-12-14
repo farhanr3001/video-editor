@@ -18,6 +18,7 @@ def _pixel(value, digits=None):
 
 
 class TimelineWidget(BaseTimeline):
+    hiddenLayersChanged=Signal(int)
     selectionChanged=Signal(object)
     captionSelected=Signal(str)
     captionBladeRequested=Signal(str,float)
@@ -67,7 +68,7 @@ class TimelineWidget(BaseTimeline):
         self.viewport().setAttribute(Qt.WA_OpaquePaintEvent)
         self.scrub_timer=QTimer(self); self.scrub_timer.setInterval(16); self.scrub_timer.timeout.connect(self.scroll_scrub); self.scrub_x=0.
         from .selection_scroll import TimelineMarquee
-        self.marquee_controller=TimelineMarquee(self)
+        self.marquee_controller=TimelineMarquee(self); self.range_anchor=None; self._hidden_count=0
         from .timeline_gestures import ClipScroll
         self.clip_scroll=ClipScroll(self); self.pan_section=''; self.roll_hover=None; self.roll_members=None
 
@@ -195,10 +196,13 @@ class TimelineWidget(BaseTimeline):
         if not self.project:return []
         return (["subtitle_1"] if self.has_subtitles() else [])+list(reversed(self.display_tracks("video")))+self.display_tracks("audio")
 
-    def has_subtitles(self):return bool(self.project and self.project.captions) or any(i.track=="subtitle_1" for i in self.incoming_preview)
+    def has_subtitles(self):return bool(self.project and self.project.captions and not self.project.is_hidden("subtitle_1")) or any(i.track=="subtitle_1" for i in self.incoming_preview)
 
     def display_tracks(self,kind):
         result=list(getattr(self.incoming_plan or self.project,kind+"_tracks")) if self.project else []
+        if result:
+            owner=self.incoming_plan or self.project
+            if any(owner.track_states.get(t,{}).get("hidden") for t in result):result=[t for t in result if not owner.track_states.get(t,{}).get("hidden")]
         if self.provisional_track=="__new_"+kind:result.append(self.provisional_track)
         elif kind=="audio" and self.provisional_track=="__new_audio_top":result.insert(0,self.provisional_track)
         return result
@@ -290,6 +294,13 @@ class TimelineWidget(BaseTimeline):
         caption_ids={c.id for c in project.captions}; self.selected_caption_ids.intersection_update(caption_ids)
         if self.selected_caption not in self.selected_caption_ids:self.selected_caption=next(iter(self.selected_caption_ids),"")
         self.retime_ids.intersection_update(i.id for i in project.timeline)
+        hidden=project.hidden_tracks()
+        if hidden:
+            # Undo, or a project opened with hidden layers, must not leave one selected.
+            self.selected_ids.difference_update(i.id for i in project.timeline if i.track in hidden)
+            if self.selected_id not in self.selected_ids:self.selected_id=next(iter(self.selected_ids),"")
+            if "subtitle_1" in hidden:self.selected_caption_ids=set(); self.selected_caption=""
+        if len(hidden)!=self._hidden_count:self._hidden_count=len(hidden); self.hiddenLayersChanged.emit(len(hidden))
         if self.selected_transition_id and not project.transition_by_id(self.selected_transition_id):
             self.selected_transition_id=""
         super().set_project(project)
@@ -347,7 +358,7 @@ class TimelineWidget(BaseTimeline):
         state=dict(version=self._paint_generation,palette=palette,size=(self.width(),self.height()),
                    viewport=(self.viewport().width(),self.viewport().height()),scale=self.devicePixelRatioF(),
                    section_track_heights=dict(self.section_track_heights),selected_ids=list(self.selected_ids),
-                   selected_id=self.selected_id,selected_caption_ids=list(self.selected_caption_ids),
+                   selected_id=self.selected_id,selected_caption_ids=list(self.selected_caption_ids),linked_selection=self.linked_selection,
                    selected_caption=self.selected_caption,selected_transition_id=self.selected_transition_id,
                    retime_ids=list(self.retime_ids),read_only=self.read_only,hover_id=self.hover_id,tool=self.tool,
                    waveform_pending=list(self.waveform_pending),waveform_failures=list(self.waveform_failures),
@@ -411,7 +422,8 @@ class TimelineWidget(BaseTimeline):
         if has_sub:
             max_sub=max(minimum,available-div*2-minimum*2); sub=min(max_sub,max(minimum,self.subtitle_extent))
         remaining=available-sub-(div if has_sub else 0)
-        audio=max(minimum,min(max(minimum,remaining-minimum-div),self.audio_extent)) if self.project and self.project.audio_tracks else 0.
+        audio=max(minimum,min(max(minimum,remaining-minimum-div),self.audio_extent)) if self.project and self.display_tracks("audio") else 0.
+        if audio and not self.display_tracks("video"):audio=max(0.,remaining-div)  # Only audio is left on screen.
         video=max(0.,remaining-audio-(div if audio else 0))
         sub_rect=QRectF(0,top,w,sub) if has_sub else QRectF()
         video_top=top+sub+(div if has_sub else 0); video_rect=QRectF(0,video_top,w,video)
@@ -421,7 +433,7 @@ class TimelineWidget(BaseTimeline):
 
     def _section_name(self,track):
         if track=="subtitle_1":return "subtitle"
-        return "audio" if track.startswith("__new_audio") or self.project and track in self.display_tracks("audio") else "video"
+        return "audio" if track.startswith("__new_audio") or self.project and (track in self.project.audio_tracks or track in self.display_tracks("audio")) else "video"
 
     def section_rect(self,track):return self._sections()[self._section_name(track)]
 
@@ -550,14 +562,14 @@ class TimelineWidget(BaseTimeline):
         hit=next((i for i in reversed(self.project.runtime_index.query('timeline',t-margin,t+margin)) if i.track==track and self.visible_item_rect(i).contains(pos)),None)
         return hit,None
 
-    def _audio_top(self):return self.track_rect(self.project.audio_tracks[0]).top() if self.project.audio_tracks else 0
+    def _audio_top(self):return self.track_rect(self.display_tracks("audio")[0]).top() if self.display_tracks("audio") else 0
 
     def _subtitle_divider_rect(self):
-        if not self.project.captions:return QRectF()
+        if not self.has_subtitles():return QRectF()
         section=self._sections()["subtitle"]; return QRectF(0,section.bottom(),section.width(),self.AV_SEPARATOR)
 
     def _av_divider_rect(self):
-        if not self.project.video_tracks or not self.project.audio_tracks:return QRectF()
+        if not self.display_tracks('video') or not self.display_tracks('audio'):return QRectF()
         section=self._sections()["audio"]; return QRectF(0,section.top()-self.AV_SEPARATOR,section.width(),self.AV_SEPARATOR)
 
     def _divider_at(self,pos):
@@ -690,11 +702,33 @@ class TimelineWidget(BaseTimeline):
 
     def item_rect(self,item,track_rect=None):
         tr=self.track_rect(item.track) if track_rect is None else track_rect
+        if tr.isNull():return QRectF()  # Its layer is hidden.
         return QRectF(self.x_for_time(item.start),tr.y()+3,max(5,item.duration*self.pixels_per_second),tr.height()-6)
 
     def caption_rect(self,caption,track_rect=None):
         tr=self.track_rect("subtitle_1") if track_rect is None else track_rect
+        if tr.isNull():return QRectF()
         return QRectF(self.x_for_time(caption.start),tr.y()+7,max(5,(caption.end-caption.start)*self.pixels_per_second),tr.height()-14)
+
+    def _track_number(self,track,audio):
+        # Hiding a layer must not renumber the ones that stay.
+        project=self.incoming_plan or self.project; lanes=project.audio_tracks if audio else project.video_tracks
+        return (lanes if track in lanes else self.display_tracks("audio" if audio else "video")).index(track)+1
+
+    def hide_layer(self,track):
+        if not self.project or not self.project.hide_track(track):return
+        items={i.id for i in self.project.timeline if i.track==track}
+        if track=="subtitle_1":
+            if self.selected_caption_ids or self.selected_caption:self.select_captions(set(),"",True)
+        elif self.selected_ids&items:self.select_ids(self.selected_ids-items,"",True)
+        if self.selected_track==track:self.selected_track=next(iter(self.display_tracks("audio" if track in self.project.audio_tracks else "video")),"")
+        self.itemChanged.emit("")
+
+    def show_layers(self,tracks=None):
+        if self.project and [t for t in (tracks or self.project.hidden_tracks()) if self.project.show_track(t)]:self.itemChanged.emit("")
+
+    def hide_control(self,track):
+        r=self.header_controls(track)[1]; return QRectF(112,r.y(),22,18)
 
     def header_controls(self,track):
         r=self.track_rect(track); y=r.top()+26+(r.height()-26-18)/2
@@ -722,12 +756,13 @@ class TimelineWidget(BaseTimeline):
         p.drawRect(QRectF(4,r.y(),self.LABEL_WIDTH-5,r.height()))
         p.drawLine(QPointF(47,r.top()),QPointF(47,r.bottom()))
         if r.height()>=38:p.drawLine(QPointF(4,r.top()+26),QPointF(self.LABEL_WIDTH-1,r.top()+26))
-        code="ST1" if track=="subtitle_1" else ("A" if audio else "V")+str(self.display_tracks("audio" if audio else "video").index(track)+1)
+        code="ST1" if track=="subtitle_1" else ("A" if audio else "V")+str(self._track_number(track,audio))
         p.setFont(QFont("Segoe UI",9)); p.setPen(QColor(pal.get("timeline_text", "#eff0f2")))
         p.drawText(QRectF(6,r.top()+2,39,22),Qt.AlignCenter,code)
         p.drawText(QRectF(54,r.top()+2,self.LABEL_WIDTH-57,22),Qt.AlignVCenter,"Subtitle" if track=="subtitle_1" else (self.incoming_plan or self.project).track_names.get(track,track))
         if r.height()>=38:
-            lock,toggle=self.header_controls(track)
+            lock,toggle=self.header_controls(track); hide=self.hide_control(track)
+            p.drawPixmap(round(hide.x()+4),round(hide.y()+2),lucide_icon("fold-vertical",pal.get("icon_sub_color","#9a9ca6"),14).pixmap(14,14))
             p.drawPixmap(round(lock.x()+4),round(lock.y()+2),lucide_icon("lock" if state.get("locked") else "lock-open","#f08075" if state.get("locked") else pal.get("icon_sub_color","#9a9ca6"),14).pixmap(14,14))
             if audio:
                 p.setBrush(QColor("#a94d46" if state.get("muted") else pal.get("bg_input", "#41434a"))); p.setPen(Qt.NoPen); p.drawRoundedRect(toggle,3,3)
@@ -749,8 +784,22 @@ class TimelineWidget(BaseTimeline):
             keys={item.group_id if item.link_id is None else item.link_id for item in self.project.timeline if item.id in result}
             keys.discard(""); keys.discard(None)
             for item in self.project.timeline:
-                if (item.group_id if item.link_id is None else item.link_id) in keys:result.add(item.id)
+                if (item.group_id if item.link_id is None else item.link_id) in keys and not self.project.is_hidden(item.track):result.add(item.id)
         return result
+
+    def linked_captions(self,ids=None):
+        """Captions that belong to these clips, and go wherever those clips go.
+
+        They are selected through their clip, so they stay out of
+        selected_caption_ids: that set is what the user picked by hand and it
+        decides what the inspector, Split and caption dragging act on."""
+        ids=self.selected_ids if ids is None else ids; state=self.project.track_states.get("subtitle_1",{}) if self.project else {}  # Painting must never add to the project.
+        if not ids or not self.project or not self.linked_selection or state.get("locked") or self.project.is_hidden("subtitle_1"):return set()
+        return {c.id for c in self.project.captions if c.audio_link and c.audio_link.get("clip") in ids}
+
+    def shown_captions(self):
+        """Every caption drawn as selected: picked by hand, or part of a selected clip."""
+        return self.selected_caption_ids|self.linked_captions()
 
     def select_ids(self,ids,primary="",preserve_other=False):
         self.selected_ids=set(ids)
@@ -759,6 +808,29 @@ class TimelineWidget(BaseTimeline):
         item=self.project.item_by_id(self.selected_id)
         if item:self.selected_track=item.track
         self.selectionChanged.emit(list(self.selected_ids)); self.itemSelected.emit(self.selected_id); self.viewport().update()
+
+    def _select_range(self,target,kind,add=False):
+        """Shift from a caption to a clip, or back: everything between the two points.
+
+        Two captions, or two clips, keep their own range selection. The first
+        point stays put, so another Shift click adjusts the same range."""
+        anchor_kind,anchor_id=self.range_anchor or ("","")
+        selected=self.selected_caption_ids if anchor_kind=="caption" else self.selected_ids
+        if anchor_id not in selected:
+            if self.selected_caption and not self.selected_ids:anchor_kind,anchor_id="caption",self.selected_caption
+            elif self.selected_id and not self.selected_caption_ids:anchor_kind,anchor_id="clip",self.selected_id
+            else:return False
+        if not anchor_kind or anchor_kind==kind:return False
+        anchor=next((c for c in self.project.captions if c.id==anchor_id),None) if anchor_kind=="caption" else self.project.item_by_id(anchor_id)
+        if anchor is None:return False
+        span=lambda value:(value.start,value.end if hasattr(value,"end") else value.start+value.duration)
+        left=min(span(anchor)[0],span(target)[0]); right=max(span(anchor)[1],span(target)[1])
+        ids={i.id for i in self.project.timeline if i.start<right-1e-6 and i.start+i.duration>left+1e-6 and not self.project.is_hidden(i.track)}
+        captions={c.id for c in self.project.captions if c.start<right-1e-6 and c.end>left+1e-6}
+        if add:ids|=self.selected_ids; captions|=self.selected_caption_ids
+        clip,caption=(target.id,anchor_id) if kind=="clip" else (anchor_id,target.id)
+        self.select_ids(self.expanded(ids),clip,True); self.select_captions(captions,caption,True)
+        self.range_anchor=(anchor_kind,anchor_id); return True
 
     def select_captions(self,ids,primary="",preserve_other=False):
         self.selected_caption_ids=set(ids); self.selected_caption=primary if primary in self.selected_caption_ids else next(iter(self.selected_caption_ids),"")
@@ -801,7 +873,8 @@ class TimelineWidget(BaseTimeline):
               self.video_extent if hasattr(self,'video_extent') else 0,self.audio_extent,self.subtitle_extent,
               tuple(sorted(self.section_track_heights.items())),frozenset(self.selected_ids),self.selected_id,
               self.hover_id,self.read_only,frozenset(self.retime_ids),repr(self.effect_hover))
-        view+=(frozenset(self.selected_caption_ids),self.selected_caption,self.selected_transition_id,self.tool,
+        chosen_captions=frozenset(self.shown_captions())
+        view+=(chosen_captions,self.selected_caption,self.selected_transition_id,self.tool,
                self.blade_hover_id,self.blade_hover_caption,self.blade_hover_time,repr(self.roll_hover),
                repr(self.transition_hover),self.provisional_track)
         # Ordinary expose/layout damage can arrive after a navigation paint.
@@ -971,9 +1044,9 @@ class TimelineWidget(BaseTimeline):
                 p.save(); p.setClipRect(self._sections()["subtitle"],Qt.IntersectClip)
                 shape=QPainterPath(); shape.addRoundedRect(r,3,3); p.setClipPath(shape,Qt.IntersectClip)
                 from .timeline_style import CAPTION_COLOR,paint_caption
-                base=QColor(CAPTION_COLOR); p.fillRect(r,base.lighter(112) if caption.id in self.selected_caption_ids else base); p.setPen(QPen(QColor("#08090b"),1)); p.setBrush(Qt.NoBrush); p.drawRoundedRect(r.adjusted(.5,.5,-.5,-.5),3,3)
+                base=QColor(CAPTION_COLOR); p.fillRect(r,base.lighter(112) if caption.id in chosen_captions else base); p.setPen(QPen(QColor("#08090b"),1)); p.setBrush(Qt.NoBrush); p.drawRoundedRect(r.adjusted(.5,.5,-.5,-.5),3,3)
                 paint_caption(p,r,caption.text)
-                if (caption.id in self.selected_caption_ids or any(c.id==caption.id for c in self.caption_preview)) and not self.read_only:p.setBrush(Qt.NoBrush); p.setPen(QPen(QColor("#ef5b50"),2)); p.drawRoundedRect(r.adjusted(1,1,-1,-1),3,3)
+                if (caption.id in chosen_captions or any(c.id==caption.id for c in self.caption_preview)) and not self.read_only:p.setBrush(Qt.NoBrush); p.setPen(QPen(QColor("#ef5b50"),2)); p.drawRoundedRect(r.adjusted(1,1,-1,-1),3,3)
                 p.restore()
             if self.tool=="blade" and self.blade_hover_id and self.blade_hover_time is not None:
                 ids=self.expanded({self.blade_hover_id}) if self.linked_selection else {self.blade_hover_id}
@@ -1470,6 +1543,7 @@ class TimelineWidget(BaseTimeline):
             if track:
                 self.selected_track=track
                 lock,toggle=self.header_controls(track)
+                if self.track_rect(track).height()>=38 and self.hide_control(track).contains(pos) and not self.read_only:self.hide_layer(track); return
                 if self.track_rect(track).height()>=38 and lock.contains(pos):self._state(track)["locked"]=not self._state(track).get("locked",False); self.itemChanged.emit("")
                 elif self.track_rect(track).height()>=38 and toggle.contains(pos):
                     key="muted" if track in self.project.audio_tracks else "visible"
@@ -1491,6 +1565,8 @@ class TimelineWidget(BaseTimeline):
                 if cap.start<at<cap.end:self.captionBladeRequested.emit(cap.id,at)
                 return
             modifiers=event.modifiers()
+            if modifiers&Qt.ShiftModifier and self._select_range(cap,"caption",bool(modifiers&Qt.ControlModifier)):self.drag_mode=""; return
+            self.range_anchor=("caption",cap.id)
             if modifiers&Qt.ShiftModifier and self.selected_caption:
                 ordered=sorted(self.project.captions,key=lambda candidate:(candidate.start,candidate.end)); anchor=next((n for n,candidate in enumerate(ordered) if candidate.id==self.selected_caption),None); current=ordered.index(cap)
                 ids={candidate.id for candidate in ordered[min(anchor,current):max(anchor,current)+1]} if anchor is not None else {cap.id}
@@ -1521,6 +1597,8 @@ class TimelineWidget(BaseTimeline):
             self.drag_mode="marquee"; self.marquee=QRectF(pos,pos); self.marquee_initial=set(self.selected_ids) if event.modifiers()&Qt.ControlModifier else set(); self.marquee_caption_initial=set(self.selected_caption_ids) if event.modifiers()&Qt.ControlModifier else set(); self.marquee_controller.begin(pos); return
         if self.tool=="blade":
             at=self._blade_time(hit,pos.x()); self.select_ids({hit.id},hit.id); self.bladeRequested.emit(hit.id,at); return
+        if event.modifiers()&Qt.ShiftModifier and self._select_range(hit,"clip",bool(event.modifiers()&Qt.ControlModifier)):self.drag_mode=""; return
+        self.range_anchor=("clip",hit.id)
         if event.modifiers()&Qt.ShiftModifier and self.selected_id:
             anchor=self.project.item_by_id(self.selected_id)
             if anchor and anchor.track==hit.track:
@@ -1528,7 +1606,7 @@ class TimelineWidget(BaseTimeline):
                 ids={item.id for item in ordered[min(a,b):max(a,b)+1]}
             else:
                 left=min(anchor.start if anchor else hit.start,hit.start); right=max((anchor.start+anchor.duration) if anchor else hit.start+hit.duration,hit.start+hit.duration)
-                ids={item.id for item in self.project.timeline if item.start<right and item.start+item.duration>left}
+                ids={item.id for item in self.project.timeline if item.start<right and item.start+item.duration>left and not self.project.is_hidden(item.track)}
             if event.modifiers()&Qt.ControlModifier:ids|=self.selected_ids
             self.select_ids(self.expanded(ids),hit.id,True)
         elif event.modifiers()&Qt.ControlModifier:
@@ -1719,14 +1797,14 @@ class TimelineWidget(BaseTimeline):
             section=self._sections()['audio' if audio else 'video']; target_pos=QPointF(pos.x(),max(section.top()+1,min(section.bottom()-1,pos.y())))
             target=self.track_at(target_pos)
             if not audio and self.video_scroll.value()==self.video_scroll.maximum():
-                highest=self.track_rect(self.project.video_tracks[-1])
+                highest=self.track_rect((self.display_tracks("video") or self.project.video_tracks)[-1])
                 above=(section.contains(pos) and pos.y()<highest.top()+10) or (not self.has_subtitles() and pos.y()<section.top())
                 if above:target='__new_video'
             if target.startswith("__new_"):target=target[2:]
             if target not in tracks:
                 if target in {"new_video","new_audio","new_audio_top"}:pass
-                elif not audio and section.contains(pos) and pos.y()<self.track_rect(self.project.video_tracks[-1]).top():target="new_video"
-                elif audio and section.contains(pos) and pos.y()>self.track_rect(self.project.audio_tracks[-1]).bottom():target="new_audio"
+                elif not audio and section.contains(pos) and pos.y()<self.track_rect((self.display_tracks("video") or self.project.video_tracks)[-1]).top():target="new_video"
+                elif audio and section.contains(pos) and pos.y()>self.track_rect((self.display_tracks("audio") or self.project.audio_tracks)[-1]).bottom():target="new_audio"
                 elif audio and self._sections()["audio"].top()-self.AV_SEPARATOR<=pos.y()<self._sections()["audio"].top():target="new_audio_top"
                 else:target=original.track
             self.drag_destination=target
@@ -1756,6 +1834,8 @@ class TimelineWidget(BaseTimeline):
                 item.start=old.start+delta
                 if old.track in tracks:item.track=destinations[destinations.index(old.track)+shift]
                 self.move_preview.append(item)
+            from .caption_links import preview
+            preview(self,delta)
         elif self.drag_mode in {"fade_in","fade_out"}:
             x=pos.x()-getattr(self,'_fade_drag_offset',0)
             value=self.time_for_x(x)-hit.start if self.drag_mode=="fade_in" else hit.start+hit.duration-self.time_for_x(x)
@@ -1770,7 +1850,10 @@ class TimelineWidget(BaseTimeline):
             if self.drag_mode.startswith("retime_"):
                 old=self.snapshots[hit.id]; length=max(.05,old.duration+(-delta if self.drag_mode=="retime_left" else delta))
                 self.project.retime_items(self.snapshots,old.source_duration/length,"right" if self.drag_mode=="retime_left" else "left")
-            else:self.project.trim_items(self.snapshots,delta,"left" if self.drag_mode=="trim_left" else "right")
+            else:
+                self.project.trim_items(self.snapshots,delta,"left" if self.drag_mode=="trim_left" else "right",primary=hit.id)
+                from .caption_trim import preview
+                preview(self)
         self._range(); self.viewport().update()
 
     def mouseReleaseEvent(self,event):
@@ -1800,6 +1883,9 @@ class TimelineWidget(BaseTimeline):
             if self.marquee_initial:self.select_ids(self.marquee_initial)
             elif self.marquee_caption_initial:self.select_captions(self.marquee_caption_initial)
             else:self.select_ids(set())
+        if self.drag_mode in {"move","trim_left","trim_right"}:
+            from .caption_gestures import clear as clear_captions
+            clear_captions(self)
         if self.drag_mode=="move" and self.move_preview:
             if any(not self.project.item_by_id(id) or self.project.track_states.get(old.track,{}).get("locked") for id,old in self.snapshots.items()):self.cancel_drag(); return
             if any(self.project.track_states.get(i.track,{}).get("locked") for i in self.move_preview):self.cancel_drag(); return
@@ -1973,7 +2059,7 @@ class TimelineWidget(BaseTimeline):
         if not self.project or self.read_only or pos.x()<self.LABEL_WIDTH:return None
         track=self.track_at(pos)
         if name in TITLES or name in GRAPHICS:
-            top=self.project.video_tracks[-1]
+            top=(self.display_tracks("video") or self.project.video_tracks)[-1]
             if track=='__new_video' or (self.section_rect(top).contains(pos) and pos.y()<self.track_rect(top).top()):
                 return (name,'','__new_video',self.time_for_x(pos.x()))
         if self.project.track_states.get(track,{}).get("locked",False):return None
@@ -2134,6 +2220,7 @@ class TimelineWidget(BaseTimeline):
                 menu.addAction('Change replacement file…',lambda:self.commandRequested.emit('relink_media',hit.id))
             if media and media.compound:
                 menu.addAction('Open in Timeline',lambda:self.commandRequested.emit('compound_open',hit.id))
+                menu.addAction('Decompose in Place',lambda:self.commandRequested.emit('compound_decompose',hit.id))
                 menu.addAction('Retry Compound Preview',lambda:self.commandRequested.emit('compound_retry',hit.id))
             if media and media.kind in {'video','image'} and hit.track in self.project.video_tracks and hit.role!='title':
                 action=menu.addAction('Manage Keyframes…',lambda:self.commandRequested.emit('keyframes',hit.id)); action.setEnabled(not self._state(hit.track).get('locked'))
@@ -2146,8 +2233,25 @@ class TimelineWidget(BaseTimeline):
         elif any(self.visible_caption_rect(c).contains(event.pos()) for c in self.project.captions):
             caption=next(c for c in self.project.captions if self.visible_caption_rect(c).contains(event.pos()))
             if caption.id not in self.selected_caption_ids:self.select_captions({caption.id},caption.id)
-            menu=QMenu(self); self.add_clipboard_actions(menu); menu.addAction('New Compound Clip…',lambda:self.commandRequested.emit('compound_create','')); menu.addAction("Split Subtitle",self.split_caption); menu.addAction("Merge With Next",self.merge_caption); menu.addAction("Delete Subtitle",self.delete_caption); menu.popup(event.globalPos()); self._menu=menu
+            menu=QMenu(self); self.add_clipboard_actions(menu); menu.addAction('New Compound Clip…',lambda:self.commandRequested.emit('compound_create','')); self.add_caption_link_actions(menu); menu.addAction("Split Subtitle",self.split_caption); menu.addAction("Merge With Next",self.merge_caption); menu.addAction("Delete Subtitle",self.delete_caption); menu.popup(event.globalPos()); self._menu=menu
         else:super().contextMenuEvent(event)
+
+    def add_caption_link_actions(self,menu):
+        chosen=[c for c in self.project.captions if c.id in self.selected_caption_ids]; many=len(chosen)>1
+        if self._state("subtitle_1").get("locked"):return
+        if any(c.audio_link for c in chosen):menu.addAction("Unlink with Audio"+(f" ({sum(bool(c.audio_link) for c in chosen)} captions)" if many else ""),lambda:self.link_captions(True))
+        if any(not c.audio_link for c in chosen):menu.addAction("Link with Audio"+(f" ({sum(not c.audio_link for c in chosen)} captions)" if many else ""),lambda:self.link_captions(False))
+        menu.addSeparator()
+
+    @edit_only
+    def link_captions(self,unlink=False):
+        """Every selected caption: follow the audio under it, or stop following."""
+        if self._state("subtitle_1").get("locked"):return 0
+        from .caption_links import link,unlink as release
+        chosen=[c for c in self.project.captions if c.id in self.selected_caption_ids]
+        count=release(chosen) if unlink else link(self.project,[c for c in chosen if not c.audio_link])
+        if count:self.itemChanged.emit("")
+        return count
 
     def add_clipboard_actions(self,menu,selected=True):
         from .clipboard import get

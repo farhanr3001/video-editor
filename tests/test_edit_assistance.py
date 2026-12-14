@@ -95,6 +95,8 @@ class EditAssistanceTests(unittest.TestCase):
         graphic=TimelineItem('g','','video_1',3,2,2,speed=2,role='graphic',graphic_type='Motion Composition',graphic_data={'scene':{'nodes':[],'sound_cues':validate([dict(id='s',source='cash.wav',time=1,in_point=.2,duration=2,source_duration=4)])}})
         p=Project(timeline=[graphic]); command=build_command(expanded(p),'out.mp4',PRESETS['TikTok · Fast'],False,'CPU')
         self.assertEqual(command.count('cash.wav'),1); graph=command[command.index('-filter_complex')+1]
-        self.assertIn('atempo=2.000000',graph); self.assertIn('adelay=3000',graph); self.assertIn('1.200000',command)
+        # Three seconds at the shared 48 kHz mix rate; sample units also
+        # preserve source placement when the boundary is not a millisecond.
+        self.assertIn('atempo=2.000000',graph); self.assertIn('adelay=144000S:all=1',graph); self.assertIn('1.200000',command)
 
 if __name__=='__main__':unittest.main()

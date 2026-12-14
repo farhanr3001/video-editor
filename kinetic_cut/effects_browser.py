@@ -14,6 +14,7 @@ from .effects import CATALOG, CATEGORY_STYLE, DESCRIPTIONS, EFFECT_ICONS, TITLES
 from .icons import lucide_icon
 from .theme_widgets import ui_color, set_ui_style
 from . import effects_library as library
+from .qt_threads import settle_notify
 
 NAME = Qt.UserRole
 OPTIONAL = Qt.UserRole + 20
@@ -493,7 +494,7 @@ class EffectsBrowser(QWidget):
         if self.player is None:
             from PySide6.QtMultimedia import QMediaPlayer
             from PySide6.QtMultimediaWidgets import QVideoWidget
-            self.player = QMediaPlayer(self)
+            self.player = settle_notify(QMediaPlayer(self))
             self.video = QVideoWidget(self.list.viewport()); self.video.setAspectRatioMode(Qt.KeepAspectRatio)
             self.video.setAttribute(Qt.WA_TransparentForMouseEvents)
             self.player.setVideoOutput(self.video)

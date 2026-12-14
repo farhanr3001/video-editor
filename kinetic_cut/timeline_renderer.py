@@ -51,6 +51,7 @@ def child(connection,scale):
                     setattr(timeline,name,state[name])
                 timeline.selected_ids=set(state['selected_ids']);timeline.selected_id=state['selected_id']
                 timeline.selected_caption_ids=set(state['selected_caption_ids']);timeline.selected_caption=state['selected_caption']
+                timeline.linked_selection=state['linked_selection']
                 timeline.selected_transition_id=state['selected_transition_id'];timeline.retime_ids=set(state['retime_ids'])
                 timeline.read_only=state['read_only'];timeline.hover_id=state['hover_id'];timeline.tool=state['tool']
                 timeline.waveform_pending=set(state['waveform_pending']);timeline.waveform_failures=set(state['waveform_failures'])

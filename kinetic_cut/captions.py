@@ -189,7 +189,10 @@ def transcribe(path: str, settings: dict, offset: float = 0.0,
                         from .caption_chunks import unstretch_repeats,trim_stretched_tails
                         unstretch_repeats(words,audio);trim_stretched_tails(words,audio,join_points)
                     words=usable_words(words,origin,end,require_word_timestamps)
-                    if texts:data.append(dict(start=origin,end=end,text=' '.join(texts),words=words))
+                    from .caption_names import fix_words,fix_text,settle_tiny_words,trim_silent_stretch
+                    if not require_word_timestamps:trim_silent_stretch(words,audio)
+                    settle_tiny_words(fix_words(words))
+                    if texts:data.append(dict(start=origin,end=end,text=fix_text(' '.join(texts)),words=words))
                     completed+=1
                     if progress:progress((45+round(45*min(1,end/max(.01,len(audio)/16000))),f'Transcribing… {end:.1f}s / {len(audio)/16000:.1f}s'))
                 _check_cancel(cancel_check)
@@ -306,6 +309,8 @@ def split_caption(caption: Caption, at: float | None = None) -> tuple[Caption, C
     shift_origin(right,split_time-caption.start)
     left.highlighted_words=list(caption.highlighted_words)
     right.highlighted_words=list(caption.highlighted_words)
+    from .caption_links import carry
+    carry(caption.audio_link,left,right)
     return left, right
 
 
@@ -316,6 +321,8 @@ def merge_captions(captions: list[Caption]) -> Caption | None:
     merged=Caption(uid(), ordered[0].start, ordered[-1].end,
                    " ".join(c.text.strip() for c in ordered), copy.deepcopy(ordered[0].style),
                    any(c.is_hook for c in ordered),ordered[0].customize)
+    from .caption_links import carry
+    carry(next((c.audio_link for c in ordered if c.audio_link),{}),merged)
     from .caption_words import timings
     offset=0
     for caption in ordered:

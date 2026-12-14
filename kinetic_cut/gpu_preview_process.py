@@ -271,6 +271,10 @@ def _renderer(connection, desktop, host, parent_pid):
         signature=payload['signature']
         if signature!=state['signature']:
             project=Project.from_dict(payload['document']);project.__class__=PreviewProject
+            # The same compound can come back in another file after an inner edit.
+            before={m.id:m.path for m in window.project.media};changed={m.id for m in project.media if before.get(m.id,m.path)!=m.path}
+            for key in list(transport.decoders) if changed else ():
+                if key[0] in changed:transport.retire_decoder(key)
             project._full_duration=payload['duration'];window.project=project;canvas.project=project
             gpu.signature=None;state['signature']=signature
         window.project._full_duration=payload['duration']
@@ -284,7 +288,7 @@ def _renderer(connection, desktop, host, parent_pid):
         for name,value in payload['canvas'].items():setattr(canvas,name,value)
         canvas.drag_item=window.project.item_by_id(payload['drag_item'])
         window.timeline.selected_ids=set(payload['selected']);window.timeline.selected_caption_ids=set(payload['captions'])
-        window.inspector.tabs.index,window.inspector.tabs.text=payload['inspector'];window._inspector_open=payload['inspector_open']
+        window.inspector.tabs.index,window.inspector.tabs.text=payload['inspector'];window._inspector_open=payload['inspector_open'];window.live_compounds=payload.get('live_compounds',())
         canvas._viewer_bg=payload['background']
         clock=payload['clock'];transport.origin,transport.started,transport.rate,transport.playing,transport.scrubbing=clock
         transport.position=max(0.,transport.origin+(time.monotonic()-transport.started)*transport.rate) if transport.playing else payload['at']

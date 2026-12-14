@@ -1,77 +1,125 @@
-"""Asynchronous, non-destructive audio editing actions (original files untouched)."""
+"""Drop-and-done audio editing actions. Original files are never touched.
+
+Remove Silence: cuts the dead air out of the dropped audio clip and everything linked
+to it, on every layer together, then closes the gaps.
+Cut curse words: cuts only the curse out of the audio. Nothing else is cut or moved.
+"""
 import copy
-import tempfile
-from pathlib import Path
-from PySide6.QtCore import Qt
-from PySide6.QtWidgets import (QDialog,QDialogButtonBox,QDoubleSpinBox,QFormLayout,
-    QMessageBox,QProgressDialog)
-from .timeline_actions import aligned_linked_av,complement,keep_audio_ranges,merge_ranges
+import threading
+from PySide6.QtCore import QObject,Qt,QTimer,Signal
+from PySide6.QtWidgets import QMessageBox,QProgressDialog
+from .timeline_actions import (continuous_runs,curse_targets,cut_audio,merge_ranges,
+    pack_linked,silence_targets)
+
+DONE_MS=900  # long enough to read the result
+
+
+class ActionProgress(QProgressDialog):
+    """Small progress window that closes itself when the work is done."""
+    advanced=Signal(float,str)
+
+    def __init__(self,title,message,parent):
+        super().__init__(message,"Cancel",0,100,parent)
+        self.setWindowTitle(title); self.setMinimumWidth(380)
+        self.setWindowModality(Qt.WindowModal)
+        self.setAutoClose(False); self.setAutoReset(False); self.setMinimumDuration(0)
+        self.stopped=threading.Event(); self.settled=False
+        self.canceled.connect(self._cancel)
+        self.advanced.connect(self._advance,Qt.QueuedConnection)  # Emitted from the worker thread.
+        self.setValue(0); self.show()
+
+    def _cancel(self):
+        if not self.settled:self.stopped.set()
+
+    def _advance(self,value,message):
+        if self.settled or self.stopped.is_set():return
+        self.setValue(max(self.value(),min(99,round(value*100))))
+        if message:self.setLabelText(message)
+
+    def finish(self,message=""):
+        self.settled=True
+        if not message:self.close(); self.deleteLater(); return
+        self.setCancelButton(None); self.setLabelText(message); self.setValue(100)
+        QTimer.singleShot(DONE_MS,self,self._leave)
+
+    def _leave(self):
+        self.close(); self.deleteLater()
+
+
+def _frames(ranges,fps,length):
+    """Cut on whole frames so picture and sound stay exactly together."""
+    fps=fps or 60
+    return merge_ranges((round(a*fps)/fps,length if length-b<1/fps else round(b*fps)/fps) for a,b in ranges)
 
 
 def run_action(window,cut_words=False,on_complete=None):
     from .ui import Worker
     project=window.project; audio=project.item_by_id(window.timeline.selected_id)
     title="Cut curse words" if cut_words else "Remove Silence"
+    def refuse(message):window.statusBar().showMessage(title+": "+message,7000)
     try:
-        if not audio or audio.track not in project.audio_tracks:raise ValueError("Drop this action onto an audio clip in the timeline.")
-        targets=[audio] if cut_words else aligned_linked_av(project,audio)
-        if any(project.track_states.get(i.track,{}).get("locked") for i in targets):raise ValueError("Unlock the affected layers first.")
-        media=project.media_by_id(audio.media_id)
-        if not media or not media.has_audio:raise ValueError("That clip has no audio stream.")
-    except ValueError as error:QMessageBox.information(window,title,str(error)); return
-    threshold=-34.; minimum=.42; padding=.12
-    if not cut_words:
-        dialog=QDialog(window); dialog.setWindowTitle("Remove dead air — linked video and audio")
-        form=QFormLayout(dialog); threshold_box=QDoubleSpinBox(); threshold_box.setRange(-60,-10); threshold_box.setValue(threshold); threshold_box.setSuffix(" dB")
-        minimum_box=QDoubleSpinBox(); minimum_box.setRange(.1,3); minimum_box.setValue(minimum); minimum_box.setSuffix(" s")
-        padding_box=QDoubleSpinBox(); padding_box.setRange(0,.6); padding_box.setValue(padding); padding_box.setSuffix(" s")
-        form.addRow("Silence threshold",threshold_box); form.addRow("Minimum silence",minimum_box); form.addRow("Keep around speech",padding_box)
-        buttons=QDialogButtonBox(QDialogButtonBox.Cancel|QDialogButtonBox.Apply); buttons.accepted.connect(dialog.accept); buttons.rejected.connect(dialog.reject); form.addRow(buttons)
-        if not dialog.exec():return
-        threshold=threshold_box.value(); minimum=minimum_box.value(); padding=padding_box.value()
-    snapshots=copy.deepcopy(targets); original=copy.deepcopy(audio); settings=copy.deepcopy(window.settings)
-    progress=QProgressDialog("Recognizing word timestamps…" if cut_words else "Listening for dead air…","Cancel",0,0,window)
-    progress.setWindowTitle(title); progress.setWindowModality(Qt.WindowModal); progress.show()
-    cancelled=[False]; progress.canceled.connect(lambda:cancelled.__setitem__(0,True))
+        if cut_words:main,linked=curse_targets(project,audio); targets=main+linked
+        else:targets=silence_targets(project,audio); main=[i for i in targets if i.track==audio.track]; linked=[]
+        for item in main:
+            media=project.media_by_id(item.media_id)
+            if not media or not media.has_audio:
+                if item is audio:raise ValueError("that clip has no audio.")
+                main=[i for i in main if i is not item]
+    except ValueError as error:refuse(str(error)); return
+    snapshots=copy.deepcopy(targets); settings=copy.deepcopy(window.settings); selected=audio.id
+    paths={m.id:m.path for m in project.media}
+    origin=min(i.start for i in targets); group_end=max(i.start+i.duration for i in targets)
+    clips=[copy.copy(i) for i in main]; fps=project.settings.fps
+    progress=ActionProgress(title,"Preparing the audio…" if cut_words else "Finding the dead space…",window)
+    report=progress.advanced.emit; cancelled=progress.stopped.is_set
+
     def work():
         ffmpeg=settings.get("ffmpeg","ffmpeg")
-        if not cut_words:
-            from .silence import detect
-            ranges=detect(media.path,original.source_duration,threshold,minimum,padding,ffmpeg,original.in_point)
-            return [(a/original.speed,b/original.speed) for a,b in ranges],0
-        from .captions import transcribe
-        from .profanity import contains_curse
-        from .process import run
-        with tempfile.TemporaryDirectory(prefix="kinetic-word-cuts-") as directory:
-            wav=str(Path(directory)/"speech.wav")
-            run([ffmpeg,"-hide_banner","-loglevel","error","-y","-ss",str(original.in_point),"-t",str(original.source_duration),"-i",media.path,"-vn","-ac","1","-ar","16000",wav],check=True,capture_output=True)
-            words,_=transcribe(wav,settings,words_per_caption=1,hold_seconds=0,require_word_timestamps=True)
-        curses=[word for word in words if contains_curse(word.text)]
-        # Small guard padding catches consonants at approximate word boundaries.
-        cuts=merge_ranges([(max(0,word.start-.035)/original.speed,min(original.source_duration,word.end+.045)/original.speed) for word in curses])
-        return complement(original.duration,cuts),len(curses)
-    worker=Worker(work)
+        if cut_words:
+            from .curse_words import find
+            return merge_ranges(find([(paths[i.media_id],i.in_point,i.source_duration,i.start,i.speed)
+                for i in sorted(clips,key=lambda i:i.start)],settings,cancelled,report))
+        from .silence import speech_ranges
+        runs=continuous_runs(clips); total=sum(r[2] for r in runs) or 1.; done=0.; keep=[]; heard=False
+        # Stretches of the group with no audio of their own are the user's choice: keep them.
+        covered=[]
+        for media,start,length,at,speed in runs:
+            base=done
+            ranges=speech_ranges(paths[media],start,length,ffmpeg,cancelled,
+                lambda value:report((base+value*length)/total,"Finding the dead space…"))
+            heard=heard or bool(ranges); done+=length; covered.append((at-origin,at-origin+length/speed))
+            keep+=[(at-origin+a/speed,at-origin+b/speed) for a,b in ranges]
+        if not heard:return None
+        from .timeline_actions import complement
+        return merge_ranges(keep+complement(group_end-origin,covered))
+    worker=Worker(work); worker.cancel_callback=progress.stopped.set
+
     def ready(result):
-        was_cancelled=cancelled[0]; progress.close()
-        if was_cancelled:return
+        if cancelled():progress.finish(); return
         if window.current_page!=0 or window.project is not project or any(project.item_by_id(i.id)!=i for i in snapshots):
-            window.statusBar().showMessage("Audio result discarded because the clip changed.",5000); return
-        keep,count=result
-        if cut_words and not count:QMessageBox.information(window,title,"No matching curse words were detected. Review the audio: speech recognition can miss words."); return
-        if not cut_words and not keep:QMessageBox.information(window,title,"The entire clip was detected as silent; nothing was changed."); return
-        if cut_words and QMessageBox.question(window,title,f"Cut {count} detected curse word(s)? Gaps will remain on this audio layer; video and other clips stay in place. Review the result for recognition errors. You can Undo the whole action.")!=QMessageBox.Yes:return
-        # A modal confirmation can process events: revalidate immediately before committing.
-        if window.current_page!=0 or window.project is not project or any(project.item_by_id(i.id)!=i for i in snapshots):return
-        try:ids=keep_audio_ranges(project,project.item_by_id(original.id),keep,pack=not cut_words)
-        except ValueError as error:QMessageBox.information(window,title,str(error)); return
-        if ids:window.timeline.select_ids(set(ids),ids[0])
-        else:window.timeline.select_ids(set())
+            progress.finish(); refuse("stopped because the clips changed while it was working. Nothing was edited."); return
+        if result is None:progress.finish("No speech was found, so nothing was cut."); return
+        if cut_words and not result:progress.finish("No curse words were found."); return
+        before=group_end-origin
+        try:
+            if cut_words:ids=cut_audio(project,[project.item_by_id(i.id) for i in targets],result)
+            else:ids=pack_linked(project,project.item_by_id(selected),_frames(result,fps,group_end-origin))
+        except ValueError as error:progress.finish(); refuse(str(error)); return
+        if not ids:progress.finish("No dead space was found."); return finished()
+        if cut_words:
+            window.timeline.select_ids(set()); message=f"Cut {len(result)} curse word{'' if len(result)==1 else 's'}."
+        else:
+            made=[project.item_by_id(i) for i in ids]; after=max(i.start+i.duration for i in made)-min(i.start for i in made)
+            window.timeline.select_ids(set(ids),ids[0]); message=f"Removed {before-after:.1f} s of dead space."
         window.model_changed(); window.seek(min(project.playhead,project.duration))
         from .effects_library import used
-        used(window, 'Cut curse words' if cut_words else 'Remove Silence')
-        window.statusBar().showMessage(title+" complete · original files unchanged · Undo available",6000)
-        if on_complete:on_complete()
+        used(window,title)
+        window.statusBar().showMessage(title+": "+message+" Ctrl+Z undoes it.",6000)
+        progress.finish(message); finished()
+    def finished():
+        # Follow-up work may open its own progress window: start it after this one is gone.
+        if on_complete:QTimer.singleShot(DONE_MS+100,window,on_complete)
     def failed(detail):
-        was_cancelled=cancelled[0]; progress.close()
-        if not was_cancelled:QMessageBox.warning(window,title,detail[-1800:])
+        stopped=cancelled(); progress.finish()
+        if not stopped:QMessageBox.warning(window,title,detail[-1800:])
     worker.signals.result.connect(ready); worker.signals.error.connect(failed); window.start_worker(worker)

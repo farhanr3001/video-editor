@@ -3,7 +3,9 @@ from pathlib import Path
 
 
 def device_options(settings):
-    """Use supported CUDA when its runtime is present; keep CPU fallback exact."""
+    """CUDA whenever its runtime is present, and then only CUDA: a graphics card that
+    fails reports its error instead of moving the work to the processor. Computers
+    without one still use the processor, their only option."""
     if settings.get('caption_device','auto')=='cpu':return [('cpu','int8',[])]
     handles=[]
     try:
@@ -25,7 +27,7 @@ def device_options(settings):
                 if (directory/'cudnn64_9.dll').is_file():handles.append(ctypes.WinDLL(str(directory/'cudnn64_9.dll')))
             else:
                 handles.extend(ctypes.WinDLL(name) for name in ('cublasLt64_12.dll','cublas64_12.dll'))
-        return [('cuda','float16',handles),('cpu','int8',[])]
+        return [('cuda','float16',handles)]
     except (ImportError,OSError,RuntimeError,ValueError):return [('cpu','int8',[])]
 
 

@@ -3,6 +3,7 @@
 Unsupported operations explicitly retain the exact compatibility renderer.
 No GUI objects, wall-clock playback or frame readbacks are used here.
 """
+import contextlib
 import ctypes
 import copy
 import json
@@ -10,6 +11,7 @@ import math
 import os
 import subprocess
 import sys
+import threading
 import time
 from fractions import Fraction
 from pathlib import Path
@@ -36,6 +38,7 @@ def recipe(project, preset, directory, burn_captions=True, prepared=None):
     from .effects import MATRICES
     from .creative_effects import NAMES as CREATIVE_NAMES, descriptor
     from .colour_grade import coefficients
+    from .matte import packed
     if burn_captions and project.captions:raise Unsupported('caption rasterization')
     from .animated_transitions import native_names
     paired_names=native_names()
@@ -153,7 +156,7 @@ def recipe(project, preset, directory, burn_captions=True, prepared=None):
                 sample=[gx-gw/2,gy-gh/2,gw,gh,angle,max(0,min(1,current.opacity/100))]
                 if t.pitch or t.yaw:sample.extend(placement_homography(t,gw,gh,gx,gy))
                 geometry.append(sample)
-        layers.append(dict(id=item.id,track=item.track,path=processed or media.path,still=media.kind=='image' and not processed,cpu=media.has_alpha or bool(processed),
+        layers.append(dict(id=item.id,track=item.track,path=processed or media.path,still=media.kind=='image' and not processed,cpu=media.has_alpha and not packed(media.path) or bool(processed),matte=not processed and packed(media.path),
             clock=f'{item.in_point:.9f}|{item.start:.9f}|{item.speed:.9f}',start=item.start,end=item.start+item.duration,
             in_point=0. if processed else item.in_point,speed=item.speed,size=[w,h],crop=[cx,cy,cw,ch],box=[x-w/2,y-h/2,w,h],
             blend_mode={'Normal':0,'Add':1,'Multiply':2,'Screen':3}[item.composite_mode],rotation=radians,circle=False,opacity=max(0,min(1,item.opacity/100)),
@@ -340,6 +343,30 @@ def prepare_recipe(project,preset,directory,burn_captions,prepared,ffmpeg,progre
     return result
 
 
+_manner=threading.local()
+
+
+@contextlib.contextmanager
+def yielding(on=True):
+    """Renders started on this thread let the editor use the graphics card first."""
+    previous=getattr(_manner,'gentle',False);_manner.gentle=bool(on)
+    try:yield
+    finally:_manner.gentle=previous
+
+
+def _step_back():
+    """Lower this worker's place in the Windows graphics and processor queues."""
+    from ctypes import wintypes
+    api=ctypes.WinDLL('kernel32');api.GetCurrentProcess.restype=wintypes.HANDLE
+    api.SetPriorityClass.argtypes=[wintypes.HANDLE,wintypes.DWORD]
+    process=api.GetCurrentProcess();api.SetPriorityClass(process,0x4000)
+    try:
+        call=ctypes.WinDLL('gdi32').D3DKMTSetProcessSchedulingPriorityClass
+        call.argtypes=[wintypes.HANDLE,ctypes.c_int];call.restype=ctypes.c_long
+        return call(process,1)==0
+    except (AttributeError,OSError):return False  # Only a courtesy; the render works without it.
+
+
 def worker(path):
     """Private process entry; native resources die with this owned process."""
     if sys.stderr is None:sys.stderr=open(Path(path).with_suffix('.python.log'),'a',encoding='utf-8')
@@ -347,9 +374,9 @@ def worker(path):
     dlls=decoder=None;parent_stop=None
     try:
         from .icons import resource_path
-        import threading
         from ctypes import wintypes
         job=json.loads(Path(path).read_text(encoding='utf-8'))
+        if job.get('gentle'):_step_back()
         parent=job.get('parent_pid')
         if parent:
             api=ctypes.WinDLL('kernel32',use_last_error=True)
@@ -375,7 +402,8 @@ def worker(path):
         library=ctypes.CDLL(str(resource_path('assets','native','gpu_export.dll')))
         library.kc_export_abi.restype=ctypes.c_uint
         abi=library.kc_export_abi()
-        if abi not in (2,3,4,5,6):raise RuntimeError('Unsupported native export ABI')
+        if abi not in (2,3,4,5,6,7):raise RuntimeError('Unsupported native export ABI')
+        if abi<7 and (job.get('matte') or any(layer.get('matte') for layer in job['layers'])):raise RuntimeError('Transparent compounds require native export ABI7')
         if abi<6 and any(op.get('kind')=='colour-grade' for layer in job['layers'] for op in layer.get('operations',[])):
             raise RuntimeError('Advanced Colours requires native export ABI6')
         if abi<5 and any(layer.get('source_times') or layer.get('pair',{}).get('legacy') or (layer.get('operations') and layer.get('geometry')) for layer in job['layers']):raise RuntimeError('Animated effect geometry requires native export ABI5')
@@ -402,7 +430,7 @@ def worker(path):
 def render_native(job,directory,progress=None,cancel=None,stall_timeout=90):
     from .export_process import ChildJob,stop
     from .process import popen
-    directory=Path(directory);config=directory/'gpu-job.json';job=dict(job,parent_pid=os.getpid())
+    directory=Path(directory);config=directory/'gpu-job.json';job=dict(job,parent_pid=os.getpid(),gentle=getattr(_manner,'gentle',False))
     config.write_text(json.dumps(job,allow_nan=False),encoding='utf-8')
     command=[sys.executable]
     if not getattr(sys,'frozen',False):command.append(str(Path(__file__).resolve().parent.parent/'main.py'))

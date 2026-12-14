@@ -14,6 +14,7 @@ from PySide6.QtWidgets import (QApplication, QComboBox, QDialog, QDialogButtonBo
 from .colour_grade import PRESETS, PRESETS_KEY, PRESET_LIMIT, TONE, WHEELS, clean, publish, saved_presets
 from .icons import lucide_icon
 from .quick_surface import Surface
+from .qt_threads import settle_notify
 
 
 class ColourWheel(QWidget):
@@ -299,7 +300,7 @@ class GradeDialog(QDialog):
         buttons.rejected.connect(self.reject)
         root.addWidget(buttons)
 
-        self.player = QMediaPlayer(self)
+        self.player = settle_notify(QMediaPlayer(self))
         self.audio = QAudioOutput(self)
         self.player.setAudioOutput(self.audio)
         self.player.setVideoSink(self.monitor.sink)

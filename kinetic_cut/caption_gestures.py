@@ -41,6 +41,9 @@ def move(view,delta):
 
 def finish(view):
     if view.caption_painted is not None and not view.project.track_states.get('subtitle_1',{}).get('locked'):
+        # Placing or resizing a caption by hand releases it from its audio.
+        from .caption_links import unlink
+        placed={c.id for c in view.caption_preview}; unlink([c for c in view.caption_painted if c.id in placed])
         view.project.captions=view.caption_painted; primary=view.caption_copy_ids.get(view.selected_caption,'')
         view.select_captions({c.id for c in view.caption_preview},primary)
     clear(view)

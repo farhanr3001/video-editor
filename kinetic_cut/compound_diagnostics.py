@@ -39,7 +39,7 @@ def run(output):
         w.compounds.open(inner.id); wait(); w.grab().save(str(output/'nested.png')); assert len(w.compounds.stack)==2
         w.compounds.back(0); report['nested_edit_and_fixed_parent_length']=True
         deadline=time.monotonic()+45
-        while w.compounds.pending and time.monotonic()<deadline:wait()
+        while (w.compounds.pending or w.compounds._quiet.isActive()) and time.monotonic()<deadline:wait()
         assert not w.compounds.pending and not w.compounds.failed
         deadline=time.monotonic()+10
         while outer.media_id not in w.timeline.waveforms and time.monotonic()<deadline:wait()
@@ -53,10 +53,13 @@ def run(output):
         report['existing_cache_waveform_reload']=True
         w.seek(1.5); wait(800); w.grab().save(str(output/'parent.png'))
         asset=w.project.media_by_id(outer.media_id); assert Path(asset.path).is_file()
-        rgba=process(['ffmpeg','-v','error','-i',asset.path,'-frames:v','1','-f','rawvideo','-pix_fmt','rgba','-'],capture_output=True,check=True).stdout
-        pixels=np.frombuffer(rgba,np.uint8).reshape(180,320,4); assert pixels[2,2,3]==0 and pixels[90,160,3]>240
-        rgba=process(['ffmpeg','-v','error','-ss','0.5','-i',asset.path,'-frames:v','1','-f','rawvideo','-pix_fmt','rgba','-'],capture_output=True,check=True).stdout
-        pixels=np.frombuffer(rgba,np.uint8).reshape(180,320,4)
+        from .gpu_export_decode import Source
+        def straight(at):
+            source=Source(asset.path,at)
+            try:return source.frame(at)
+            finally:source.close()
+        pixels=straight(0.); assert pixels.shape==(180,320,4) and pixels[2,2,3]==0 and pixels[90,160,3]>240
+        pixels=straight(.5)
         assert np.count_nonzero(pixels[:40,:,3])>100, 'Caption alpha must extend beyond the inset video'
         assert w.preview.frames; report['lossless_alpha_and_native_playback']=True
         target=output/'compound.mp4'; export(w.project,str(target),PRESETS['TikTok · Fast'],hardware='CPU')

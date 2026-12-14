@@ -60,39 +60,94 @@ def transition_edges(transitions,replacements,time_map=None):
     return result
 
 
-def aligned_linked_av(project,audio):
+def silence_targets(project,audio):
+    """The dropped audio clip and everything linked to it, on every layer."""
     if not audio or audio.track not in project.audio_tracks:
-        raise ValueError("Drop Remove Silence onto an audio clip linked to a video clip.")
+        raise ValueError("Drop Remove Silence onto an audio clip in the timeline.")
     linked=project.linked_items(audio)
-    if not any(i.track in project.video_tracks and i.role!="title" for i in linked):
-        raise ValueError("The audio clip must be linked to a video clip with the same timeline start and duration.")
-    if any(abs(i.start-audio.start)>1e-5 or abs(i.duration-audio.duration)>1e-5 for i in linked):
-        raise ValueError("All linked video and audio clips must have the same timeline start and duration before removing silence.")
     if any(project.track_states.get(i.track,{}).get("locked") for i in linked):
         raise ValueError("Unlock all linked video and audio layers before removing silence.")
     return linked
 
 
-def keep_audio_ranges(project,audio,keep,pack=False):
-    """Pack an aligned AV group locally, or cut audio alone without ripple."""
-    targets=aligned_linked_av(project,audio) if pack else [audio]
-    if any(project.track_states.get(i.track,{}).get("locked") for i in targets):raise ValueError("Unlock the audio layer first.")
-    keep=merge_ranges((max(0,a),min(audio.duration,b)) for a,b in keep)
-    if keep==[(0,audio.duration)]:return []
-    generated=[]; cursor=audio.start; replacements={}
+def curse_targets(project,audio):
+    """Every voice clip on the dropped clip's audio layer, plus audio linked to them."""
+    if not audio or audio.track not in project.audio_tracks:
+        raise ValueError("Drop Cut curse words onto an audio clip in the timeline.")
+    main=[i for i in project.timeline if i.track==audio.track and (i.id==audio.id or (not i.muted and i.role not in {"music","sfx"}))]
+    main.sort(key=lambda i:i.start); ids={i.id for i in main}; linked=[]
+    for item in main:
+        for other in project.linked_items(item):
+            if other.track in project.audio_tracks and other.id not in ids:ids.add(other.id); linked.append(other)
+    if any(project.track_states.get(i.track,{}).get("locked") for i in main+linked):
+        raise ValueError("Unlock the audio layers first.")
+    return main,linked
+
+
+def continuous_runs(items):
+    """Group clips that play one source without a jump, even across holes cut out of it.
+
+    A clip with a curse word cut out is several pieces of the same recording. Listening
+    to the whole recording keeps such a hole from being mistaken for dead air.
+    Returns (media id, source start, source duration, timeline start, speed) per run.
+    """
+    runs=[]
+    for item in sorted(items,key=lambda i:i.start):
+        origin=item.in_point-item.start*item.speed
+        last=runs[-1] if runs else None
+        if last and last[0]==item.media_id and abs(last[4]-item.speed)<1e-6 and abs(last[1]-last[3]*last[4]-origin)<.002:
+            last[2]=max(last[2],item.in_point+item.source_duration-last[1])
+        else:runs.append([item.media_id,item.in_point,item.source_duration,item.start,item.speed])
+    return [tuple(run) for run in runs]
+
+
+def cut_audio(project,items,cuts):
+    """Cut timeline ranges out of these audio clips. Nothing else changes or moves.
+
+    The remaining pieces stay linked to their video, so the group still moves together.
+    """
+    generated=[]; replacements={}; removed=set()
+    for item in items:
+        keep=complement(item.duration,[(a-item.start,b-item.start) for a,b in cuts])
+        if keep==[(0.,item.duration)]:continue
+        removed.add(item.id); replacements[(item.id,'left')]=None; replacements[(item.id,'right')]=None
+        for a,b in keep:
+            clip=fragment(item,a,b,item.start+a); generated.append(clip)
+            if a<1e-7:replacements[(item.id,'right')]=(clip.id,0.)
+            if b>=item.duration-1e-7:replacements[(item.id,'left')]=(clip.id,0.)
+    if not removed:return []
+    transitions=transition_edges(project.transitions,replacements)
+    project.timeline=[i for i in project.timeline if i.id not in removed]+generated
+    project.transitions=transitions
+    project.touch(); return [i.id for i in generated]
+
+
+def pack_linked(project,audio,keep):
+    """Keep only these ranges of a linked group and close it up, on every layer at once.
+
+    Ranges are seconds from the group's earliest start. Layers may start or end at
+    different times; each keeps exactly the part that lies inside a kept range.
+    """
+    targets=silence_targets(project,audio)
+    origin=min(i.start for i in targets); length=max(i.start+i.duration for i in targets)-origin
+    keep=merge_ranges((max(0,a),min(length,b)) for a,b in keep)
+    if keep==[(0,length)]:return []
+    generated=[]; cursor=origin; replacements={}
     for item in targets:
         replacements[(item.id,'left')]=None
         replacements[(item.id,'right')]=None
     for a,b in keep:
         group=uid()
         for item in targets:
-            clip=fragment(item,a,b,cursor if pack else item.start+a)
-            clip.group_id=group; clip.link_id=group if pack else ""
+            offset=item.start-origin; left=max(0.,a-offset); right=min(item.duration,b-offset)
+            if right-left<1e-6:continue
+            clip=fragment(item,left,right,cursor+offset+left-a)
+            clip.group_id=group; clip.link_id=group
             generated.append(clip)
-            if a<1e-7:replacements[(item.id,'right')]=(clip.id,clip.start-item.start)
-            if b>=item.duration-1e-7:
+            if left<1e-7:replacements[(item.id,'right')]=(clip.id,clip.start-item.start)
+            if right>=item.duration-1e-7:
                 replacements[(item.id,'left')]=(clip.id,clip.start+clip.duration-item.start-item.duration)
-        if pack:cursor+=b-a
+        cursor+=b-a
     ids={i.id for i in targets}
     transitions=transition_edges(project.transitions,replacements)
     project.timeline=[i for i in project.timeline if i.id not in ids]+generated

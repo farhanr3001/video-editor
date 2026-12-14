@@ -46,7 +46,7 @@ def reference_projects(raw,shared=(),base=None,depth=0):
             selected=copy.deepcopy(selected)
             for item in selected:
                 for effect in item.get('effects',[]):
-                    if effect.get('name')=='Object Tracking':
+                    if effect.get('name') in ('Object Tracking','Attach Image'):
                         for marker in [effect]+effect.get('markers',[]):
                             if marker.get('image') and not Path(marker['image']).is_absolute():marker['image']=str((base/marker['image']).resolve())
         yield Project.from_dict(dict(settings=raw.get('settings',{}),media=chosen,timeline=selected))
@@ -89,6 +89,13 @@ def families(projects):
                 if data:
                     for nested in reference_projects(data,depth=depth+1):visit(nested,depth+1)
         for row in project.other_timelines:
+            # Undo snapshots share parked timelines; look into each one once.
+            used={i.get('media_id') for i in row['data'].get('timeline',[])}
+            nests=[id(m) for m in project.media if m.id in used and (m.compound or m.timeline_preset)]
+            if not nests and not any(e.get('name')==enhance.NAME for i in row['data'].get('timeline',[]) for e in i.get('effects',[])):continue
+            token=(id(row),tuple(id(m) for m in project.media if m.id in used))
+            if token in visited:continue
+            visited.add(token)
             for nested in reference_projects(row['data'],project.media,depth=depth+1):visit(nested,depth+1)
     for project in projects:visit(project)
     return result,movies

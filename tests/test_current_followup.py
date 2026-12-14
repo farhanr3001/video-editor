@@ -173,7 +173,7 @@ class CurrentUITests(unittest.TestCase):
         jobs=[]; asset=MediaItem('vocal',str(self.root/'vocals.mp3'),'audio','Vocals',4.5,has_audio=True)
         with patch.object(w,'start_worker',side_effect=jobs.append),patch.object(w.transport,'sync'):
             w.model_changed(); w.select_item(audio.id)
-            with patch.object(vocal_component,'ready',return_value=True),patch('kinetic_cut.vocal_ui.QFileDialog.getSaveFileName',return_value=(asset.path,'')):begin(w)
+            with patch.object(vocal_component,'ready',return_value=True),patch.object(vocal_component,'graphics_runtime',return_value=Path('gpu')),patch('kinetic_cut.vocal_ui.QFileDialog.getSaveFileName',return_value=(asset.path,'')):begin(w)
             self.assertTrue(w._vocal_busy)
             with patch.object(QMessageBox,'question',return_value=QMessageBox.Yes):jobs[-1].signals.result.emit(asset)
             self.assertEqual((audio.media_id,audio.in_point,audio.start,audio.duration,audio.speed,audio.gain_db),('vocal',0,1,3,1.5,-4))

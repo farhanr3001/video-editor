@@ -23,7 +23,7 @@ from kinetic_cut.compounds import create
 from kinetic_cut.keyframes import evaluated
 from kinetic_cut.model import Caption, Crop, MediaItem, Project, TimelineItem, Transform
 from kinetic_cut.transitions import Transition
-from kinetic_cut.timeline_actions import delete_gaps, keep_audio_ranges
+from kinetic_cut.timeline_actions import delete_gaps, pack_linked
 
 
 def session_fixture(pairs=80):
@@ -106,11 +106,11 @@ class StateFailurePathTests(unittest.TestCase):
             start=3.8, duration=.4, left_item_id='left', right_item_id='right')]
         # Packing without removing time exercises real replacement IDs while
         # preserving the cut. A discarded zero-length range should be harmless.
-        keep_audio_ranges(project, project.item_by_id('audio'), [(0, 4), (5, 5)], True)
+        pack_linked(project, project.item_by_id('audio'), [(0, 4), (5, 5)])
         assert_integrity(self, project)
         # Local packing shortens the group without moving its neighbour, so
         # the previous cross-clip join no longer has a common cut.
-        keep_audio_ranges(project, project.item_by_id('audio'), [(1, 4)], True)
+        pack_linked(project, project.item_by_id('audio'), [(1, 4)])
         self.assertFalse(project.transitions)  # Local packing separates its neighbour.
         assert_integrity(self, project)
 
@@ -122,7 +122,7 @@ class StateFailurePathTests(unittest.TestCase):
             start=0., duration=.4, right_item_id='left'),
             Transition(id='fade-out', name='Cross Dissolve', track='video_1',
                        start=3.6, duration=.4, left_item_id='left')]
-        keep_audio_ranges(project, project.item_by_id('audio'), [(1, 2), (3, 4)], True)
+        pack_linked(project, project.item_by_id('audio'), [(1, 2), (3, 4)])
         self.assertIsNone(project.transition_by_id('fade-in'))
         outgoing = project.transition_by_id('fade-out')
         self.assertAlmostEqual(outgoing.start, 1.6)

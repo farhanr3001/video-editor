@@ -2,12 +2,14 @@
 import time
 import copy
 import hashlib
+import math
 from .activity_log import record as record_action
 from .process import run as run_process
 from .audio_levels import channel_peaks
 from PySide6.QtCore import QObject, QTimer, QUrl, Signal, Slot, Qt, QMetaObject, QThreadPool
 from PySide6.QtMultimedia import QMediaPlayer, QVideoSink, QAudioBufferOutput
 from .audio_output import QAudioOutput
+from .qt_threads import settle_notify
 
 
 class TimelineTransport(QObject):
@@ -27,9 +29,12 @@ class TimelineTransport(QObject):
         self._seek_holds={}; self._scrub_decoder_targets={}; self._video_seek_started={}
         self._required_video_keys=set(); self._protected_warm_video_keys=set()
         self._pending_video_seeks={}; self._video_seek_floor={}; self._loading_video_seeks={}
-        self._loading_audio_seeks={}
+        self._loading_audio_seeks={}; self._idle_audio=[]; self._audio_settle={}; self._sound_wait=None
         self._audio_load_timer=QTimer(self); self._audio_load_timer.setSingleShot(True)
         self._audio_load_timer.timeout.connect(self.sync)
+        self._audio_boundary_timer=QTimer(self); self._audio_boundary_timer.setSingleShot(True)
+        self._audio_boundary_timer.setTimerType(Qt.PreciseTimer)
+        self._audio_boundary_timer.timeout.connect(self._audio_boundary_tick)
         self._frame_epochs={}; self._frame_jobs=[]; self._frame_executor=None
         self._frame_sequence=0; self._published_sequences={}; self._cpu_frame_fallback=set(); self._frame_epoch=0; self._frame_cursor=0
         self.video_pool=QThreadPool(self); self.video_pool.setMaxThreadCount(12)
@@ -109,12 +114,37 @@ class TimelineTransport(QObject):
         # seek here flushes its queued frames and decodes from a keyframe again.
         # sync still positions newly created/out-of-sync players; explicit seeks
         # retain their force flag, source trim gates and loading behavior.
-        self.sync(); self.timer.start(); self._meter_timer.start(); self.stateChanged.emit(True)
+        self._sound_wait=True; self.sync(); self._begin_sound_wait()
+        if not self._sound_wait:self.sync()  # Nothing to hear: the picture starts now.
+        self.timer.start(); self._meter_timer.start(); self.stateChanged.emit(True)
+
+    def _begin_sound_wait(self):
+        """Start the clock together with the sound, not before it.
+
+        A player needs a moment before its first sample. Letting picture and clock
+        run ahead loses the first word and forces a jump that cuts the sound again."""
+        now=time.monotonic(); playing=False
+        if self.rate==1 and not self.scrubbing and not getattr(self,'video_only',False):
+            playing=any(sink is None and key in self._meter_tracks and key not in self.warm_keys
+                        and float(output.property('monitor_base_gain') or 0)>0 for key,(_,output,sink) in self.decoders.items())
+        self._sound_wait=(now,now+1.) if playing else None
+
+    def _holding_for_sound(self):
+        if not self._sound_wait or self._sound_wait is True:return False
+        began,deadline=self._sound_wait; now=time.monotonic()
+        heard=any(key in self.decoders and at>=began for key,at in self._meter_last.items())
+        self.started=now
+        if not heard and now<deadline:return True
+        self._sound_wait=None
+        gpu=getattr(self.window.preview,'gpu',None)
+        if getattr(gpu,'remote',False):gpu.sync_transport()
+        return False
 
     def pause(self):
         if self.playing:record_action('pause',position=self.position)
         if self.playing:self.tick()
-        self.playing=False; self.timer.stop(); self._meter_timer.stop()
+        self._sound_wait=None
+        self.playing=False; self.timer.stop(); self._meter_timer.stop(); self._audio_boundary_timer.stop()
         for player,_,_ in self.decoders.values():player.pause()
         self._meter_display={}; self.levelsChanged.emit(self._idle_levels())
         self.stateChanged.emit(False)
@@ -124,7 +154,23 @@ class TimelineTransport(QObject):
     def _idle_levels(self):
         return {track:(0.,0.,True) for track in self._meter_clip}
 
+    def _audio_boundary_tick(self):
+        if not self.closed and self.playing and not self.scrubbing:self.tick()
+
+    def _schedule_audio_boundary(self,project,nearby):
+        # Audio joins cannot wait for the next video-frame tick (up to 33 ms
+        # at 30 fps). Warming remains bounded; this timer only aligns the
+        # existing mute/play handoff to an actual audio edge.
+        self._audio_boundary_timer.stop()
+        if not self.playing or self.scrubbing or self.rate<=0 or not self.timer.isActive():return
+        edges=[edge for item in nearby if item.track in project.audio_tracks and not item.muted
+               for edge in (item.start,item.start+item.duration) if self.position<edge]
+        if edges:
+            now=self.origin+(time.monotonic()-self.started)*self.rate
+            self._audio_boundary_timer.start(max(1,math.ceil((min(edges)-now)*1000/self.rate)))
+
     def tick(self):
+        if self.playing and self._holding_for_sound():self.sync(); return
         self.position=self.origin+(time.monotonic()-self.started)*self.rate
         duration=self.window.project.duration
         if self.loop and self.playing and duration>0 and (self.position>=duration or self.position<0):
@@ -144,6 +190,8 @@ class TimelineTransport(QObject):
         video_only=getattr(self,'video_only',False)
         from .motion_audio import playback_view
         p,self._motion_audio_view=playback_view(p,getattr(self,'_motion_audio_view',None))
+        from .audio_continuity import cached_spans, interval_key
+        audio_spans,self._audio_spans=cached_spans(p,getattr(self,'_audio_spans',None))
         index=p.runtime_index
         nearby,active_transitions,_=index.playback(t)
         interval=max(8,round(1000/max(1,p.settings.fps)))
@@ -164,17 +212,20 @@ class TimelineTransport(QObject):
                 quality=getattr(self.window,'preview_quality',None)
                 if quality is not None:quality.ready.pop(media_id,None)
         self._media_source_paths=sources
+        if self._idle_audio:
+            used={i.media_id for i in p.timeline}; self._trim_idle_audio({m.path for m in p.media if m.id in used and m.id not in changed})
         is_different_project = (self._project is None or 
                                 getattr(self._project, 'created_at', None) != getattr(p, 'created_at', None))
         if is_different_project:
             self._worker_failed_media.clear()
             for key in list(self.decoders):self.retire_decoder(key)
+            self._trim_idle_audio()
             self._meter_peaks.clear(); self._meter_last.clear(); self._meter_display.clear(); self._meter_clip.clear(); self._meter_published_clips.clear()
             self.previous_video={}; self.boundary_holds={}; self._seek_holds.clear(); self._scrub_decoder_targets.clear(); self._project=p
         else:
             self._project=p
         old_video=self.previous_video; current_video={}; preview.active_frames={}; preview.fallback_frames={}
-        now=time.monotonic(); controlled=set()
+        now=time.monotonic(); controlled=set(); handoff=set()
         # An inactive player can serve another source-time clock of the same
         # media without reopening the file. Protect every simultaneous active
         # clock and the already-warmed neighbours before choosing a candidate.
@@ -224,12 +275,23 @@ class TimelineTransport(QObject):
                     if not image.isNull():preview.fallback_frames[item.id]=image
                 continue
             # Layout duplicates share one video decoder, not three.
-            audio_path=self.processed_audio(item,media) if not video else ""
+            audio_item=audio_spans.get(item.id,item)
+            audio_path=self.processed_audio(audio_item,media) if not video else ""
             key=(media.id,round(item.in_point-item.start*item.speed,4),item.speed,"video" if video else "audio:"+item.track+audio_path)
-            # Separate audio intervals even when deleting a gap leaves their
-            # source-to-timeline mapping unchanged. Video clocks still share.
-            if not video:key+=(item.id,item.in_point,item.duration)
-            active.add(key); desired=round(((t-item.start) if audio_path else item.source_time(t))*1000)
+            # Untouched splits share one continuous audio interval. Genuine
+            # gaps/deleted source ranges keep distinct keys and trim gates.
+            if not video:key+=interval_key(audio_item)
+            if not video and audio_path and self.playing:
+                # A processed preview that becomes ready mid-clip must not cut the
+                # sound: keep the source audible until the new file has opened.
+                raw_key=(media.id,key[1],item.speed,'audio:'+item.track)+interval_key(audio_item)
+                if raw_key in self.decoders and (key not in self.decoders or key in self._loading_audio_seeks):
+                    if key not in self.decoders:
+                        self._meter_tracks[key]=item.track; self.create_decoder(key,media,False,audio_path)
+                        self.decoders[key][1].setProperty('monitor_base_gain',0.)
+                    self.position_decoder(key,round((t-audio_item.start)*1000))
+                    handoff.add(key); key=raw_key; audio_path=''
+            active.add(key); desired=round(((t-audio_item.start) if audio_path else item.source_time(t))*1000)
             if video:self.ensure_video_backend(key,media)
             created=key not in self.decoders; reused=False
             if created:
@@ -245,7 +307,27 @@ class TimelineTransport(QObject):
             if not video:
                 # A warmed clip is already at its own in-point. Keep its primed
                 # audio for an ordinary tick, but correct a delayed handoff.
-                position_needed|=key in self._loading_audio_seeks or (key in self.warm_keys and drift>20)
+                # An on-time warmed handoff keeps its already-primed first
+                # samples. Re-seeking for one frame of clock jitter flushes
+                # that queue and inserts an audible gap. Delayed activation
+                # and explicit seeks still position the incoming interval.
+                warm_tolerance=max(20,interval*abs(playback_rate)+2)
+                exact=force or created or key in self._loading_audio_seeks or (key in self.warm_keys and drift>warm_tolerance)
+                if position_needed and not exact and self.playing:
+                    # Sound that starts late looks like drift. Jumping again at once
+                    # cuts it off before it is heard and starts the same wait over, so
+                    # a positioned player gets time to settle, longer after each try,
+                    # and a correction aims ahead by the delay that was measured.
+                    until,tries,sought=self._audio_settle.get(key,(0.,0,None))
+                    if sought is not None and abs(player.position()-sought)<80 and now<until+3. and now-self._meter_last.get(key,-100)<.6:
+                        until=now+.1  # Playing already; its clock just has not reported yet.
+                    if drift<2000*max(1.,abs(playback_rate)):
+                        position_needed=now>=until
+                        if position_needed:
+                            desired+=max(0,min(600,desired-player.position()))
+                            self._audio_settle[key]=(now+min(8.,2.**tries),tries+1,desired)
+                position_needed|=exact
+                if exact:self._audio_settle[key]=(now+1.,1,desired)
             if video:
                 preview.active_frames[item.id]=key; output.setVolume(0.)
                 previous=old_video.get(item.track)
@@ -284,8 +366,8 @@ class TimelineTransport(QObject):
                 # requested trim position. LoadingMedia may ignore setPosition.
                 if position_needed:self._position_requested(key,desired)
                 output.setMuted(key in self._loading_audio_seeks)
-                elapsed=t-item.start; fade=min(1.,elapsed/item.fade_in) if item.fade_in else 1.
-                if item.fade_out:fade*=min(1.,max(0.,item.duration-elapsed)/item.fade_out)
+                elapsed=t-audio_item.start; fade=min(1.,elapsed/audio_item.fade_in) if audio_item.fade_in else 1.
+                if audio_item.fade_out:fade*=min(1.,max(0.,audio_item.duration-elapsed)/audio_item.fade_out)
                 duck=10**(p.settings.duck_amount_db/20) if item.role=="music" and p.settings.auto_duck and any(i.role=="source_audio" and not i.muted and i.start<=t<i.start+i.duration for i in nearby) else 1.
                 output.setProperty('monitor_base_gain',0. if self.scrubbing else min(1.,10**(item.gain_db/20))*fade*duck)
                 output.setVolume(output.property('monitor_base_gain')*self.monitor_gain)
@@ -296,7 +378,7 @@ class TimelineTransport(QObject):
             player.setPlaybackRate(playback_rate)
             if video and position_needed:self._position_requested(key,desired)
             loading=key in self._loading_video_seeks or key in self._loading_audio_seeks
-            if self.playing and not loading and player.playbackState()!=QMediaPlayer.PlayingState:player.play()
+            if self.playing and not loading and not (video and self._sound_wait) and player.playbackState()!=QMediaPlayer.PlayingState:player.play()
             elif created and video and not reused and key not in self._loading_video_seeks:
                 # A new paused decoder otherwise never produces its first frame.
                 # Prime only muted video; frame() pauses it without starting the clock.
@@ -352,7 +434,7 @@ class TimelineTransport(QObject):
         self.previous_video=current_video
         # Prepare both sides of nearby cuts, including backwards scrubbing.
         # Keep at most one neighbour per direction/lane and eight extra decoders.
-        warm=set()
+        warm=set(handoff)
         if not self.scrubbing:
             lanes=set(); candidates=[]
             for item in nearby:
@@ -372,9 +454,10 @@ class TimelineTransport(QObject):
                 if media.compound:
                     from pathlib import Path
                     if not Path(media.path).is_file():continue
-                audio_path=self.processed_audio(item,media) if not video else ''
+                audio_item=audio_spans.get(item.id,item)
+                audio_path=self.processed_audio(audio_item,media) if not video else ''
                 lanes.add(lane); key=(media.id,round(item.in_point-item.start*item.speed,4),item.speed,'video' if video else 'audio:'+item.track+audio_path)
-                if not video:key+=(item.id,item.in_point,item.duration)
+                if not video:key+=interval_key(audio_item)
                 if key in active or key in warm:continue
                 if len(warm)>=8:break
                 warm.add(key)
@@ -387,11 +470,12 @@ class TimelineTransport(QObject):
                     player,output,_=self.decoders[key]
                     output.setProperty('monitor_base_gain',0.)
                     output.setVolume(0.)
-                    desired=(0 if direction>0 else max(0,item.duration-1/max(1,p.settings.fps))) if audio_path else max(item.in_point,source)
+                    desired=(max(0,item.start-audio_item.start) if direction>0 else max(0,item.start+item.duration-audio_item.start-1/max(1,p.settings.fps))) if audio_path else max(item.in_point,source)
                     self.position_decoder(key,round(desired*1000))
                     if video and key not in self._loading_video_seeks:player.play()
                     elif not video:player.pause()
         self.warm_keys=warm
+        self._schedule_audio_boundary(p,nearby)
         self._seek_holds={hold_key:value for hold_key,value in self._seek_holds.items()
                           if hold_key[1] in current_video and current_video[hold_key[1]]['key']==hold_key[0]}
         for key in list(self.decoders):
@@ -439,18 +523,51 @@ class TimelineTransport(QObject):
                 self.decoders[key]=(player,output,sink);player._transport_key=key
                 player.mediaStatusChanged.connect(lambda status,p=player:self.decoder_loaded(p._transport_key,p,status))
                 return
-        player=QMediaPlayer(self); output=QAudioOutput(player); output.setVolume(0.); player.setAudioOutput(output)
+        if not video and not audio_path and self._reuse_audio_decoder(key,media):return
+        player=settle_notify(QMediaPlayer(self)); output=QAudioOutput(player); output.setVolume(0.); player.setAudioOutput(output)
         if not video:
-            buffer_output=QAudioBufferOutput(player)
+            buffer_output=settle_notify(QAudioBufferOutput(player))
             player.setAudioBufferOutput(buffer_output)
-            buffer_output.audioBufferReceived.connect(lambda buffer,k=key:self.receive_audio_buffer(k,buffer),Qt.QueuedConnection)
-        sink=(gpu.create_source(key,media) if gpu and not cpu_required else QVideoSink(player)) if video else None
+            buffer_output.audioBufferReceived.connect(lambda buffer,p=player:self.receive_audio_buffer(p._transport_key,buffer),Qt.QueuedConnection)
+        sink=(gpu.create_source(key,media) if gpu and not cpu_required else settle_notify(QVideoSink(player))) if video else None
         if sink:player.setVideoSink(sink); sink._frame_stamp=None
         self.decoders[key]=(player,output,sink)
         player._transport_key=key
         player.mediaStatusChanged.connect(lambda status,p=player:self.decoder_loaded(p._transport_key,p,status))
         from .media_source import set_media_source
+        player._source_path='' if video or audio_path else media.path
         set_media_source(player,QUrl.fromLocalFile(self.window.proxies.get(media.id,media.path) if video else audio_path or media.path))
+
+    def _reuse_audio_decoder(self,key,media):
+        """Jump inside an already open recording instead of opening it again.
+
+        Opening a long file takes from 50 ms to seconds when the computer is busy,
+        which is what made the sound late after edits, seeks and cuts."""
+        for entry in reversed(self._idle_audio):
+            path,player,output=entry
+            if path!=media.path:continue
+            self._idle_audio.remove(entry); self.decoders[key]=(player,output,None); player._transport_key=key
+            return True
+        return False
+
+    def _park_audio_decoder(self,key,player,output):
+        path=getattr(player,'_source_path','')
+        if self.closed or not path or player.mediaStatus() in (QMediaPlayer.LoadingMedia,QMediaPlayer.InvalidMedia,QMediaPlayer.NoMedia):return False
+        output.setProperty('monitor_base_gain',0.); output.setVolume(0.); player._transport_key=None
+        QMetaObject.invokeMethod(player,"pause",Qt.QueuedConnection)
+        self._idle_audio.append((path,player,output))
+        if len(self._idle_audio)>3:self._drop_audio_decoder(*self._idle_audio.pop(0)[1:])
+        return True
+
+    def _drop_audio_decoder(self,player,output):
+        output.setMuted(True)
+        QMetaObject.invokeMethod(player,"stop",Qt.QueuedConnection)
+        QMetaObject.invokeMethod(player,"deleteLater",Qt.QueuedConnection)
+
+    def _trim_idle_audio(self,paths=()):
+        # A file the timeline no longer uses must not stay open.
+        for entry in [e for e in self._idle_audio if e[0] not in paths]:
+            self._idle_audio.remove(entry); self._drop_audio_decoder(*entry[1:])
 
     def needs_compatible(self,media):
         from .video_worker import enabled_for
@@ -708,6 +825,7 @@ class TimelineTransport(QObject):
         if not remaining:self.result_timer.stop()
 
     def retire_decoder(self,key):
+        self._audio_settle.pop(key,None)
         self._meter_tracks.pop(key,None); self._meter_peaks.pop(key,None); self._meter_last.pop(key,None)
         self._frame_epochs.pop(key,None)
         self._published_sequences.pop(key,None); self._cpu_frame_fallback.discard(key)
@@ -726,6 +844,7 @@ class TimelineTransport(QObject):
             from .qt_native import NativeVideoPlayer
             if isinstance(player,NativeVideoPlayer):player.stop();gpu.retire(key,player.engine)
             else:player.setVideoSink(None);gpu.retire(key)
+        if sink is None and self._park_audio_decoder(key,player,output):return
         # Unpublish before stopping: backend notifications may arrive in cleanup.
         output.setMuted(True)
         # Invoke the C++ slots from Qt's event loop, outside the Python edit
@@ -764,7 +883,11 @@ class TimelineTransport(QObject):
         item_id=item.id
         def ready(_):
             self.remember_audio_preview(item_id,target); self.audio_ready(key)
-        worker=Worker(prepare); worker.signals.result.connect(ready); worker.signals.error.connect(failed); self.window.start_worker(worker)
+        worker=Worker(prepare)
+        # Automatic playback preparation is quiet maintenance, not a user job.
+        # Keep its ownership and failure reporting without task/history noise.
+        worker.maintenance=True
+        worker.signals.result.connect(ready); worker.signals.error.connect(failed); self.window.start_worker(worker)
         return ""
 
     def remember_audio_preview(self,item_id,target):
@@ -813,6 +936,7 @@ class TimelineTransport(QObject):
         self._scrub_timer.stop()
         self._scrub_retry_timer.stop()
         self._audio_load_timer.stop()
+        self._audio_boundary_timer.stop(); self._audio_spans=None
         self._meter_timer.stop()
         self.result_timer.stop()
         for *_,future in self._frame_jobs:future.cancel()

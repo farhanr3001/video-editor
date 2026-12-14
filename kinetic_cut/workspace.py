@@ -2,6 +2,7 @@
 import copy
 import json
 import math
+import os
 import re
 import time
 from collections import deque
@@ -1049,8 +1050,10 @@ class DeliveryPage:
         name=self.name.text().strip()
         if not name or any(c in name for c in '<>:"/\\|?*'):return QMessageBox.warning(self.window,"Export name","Enter a valid file name without path characters.")
         output=Path(self.location.text())/(name if name.lower().endswith(".mp4") else name+".mp4")
+        here=lambda value:os.path.normcase(os.path.abspath(value))
+        if any(m.path and here(m.path)==here(output) for m in self.window.project.media):return QMessageBox.warning(self.window,"Export name",f"{output.name} is a source file in this project. Choose a different name, so the render does not replace its own source.")
         if output.exists() and QMessageBox.question(self.window,"Replace output?",f"Replace {output} when this job renders?")!=QMessageBox.Yes:return
-        if any(j["output"]==str(output) and j["state"]!="Complete" for j in self.jobs):return QMessageBox.warning(self.window,"Duplicate output","Choose a different file name for this queued job.")
+        if any(here(j["output"])==here(output) and j["state"] in {"Queued","Rendering"} for j in self.jobs):return QMessageBox.warning(self.window,"Duplicate output","Choose a different file name for this queued job.")
         p=self.output_project()
         self.jobs.append(self.bind_job(dict(project=p,timeline_id=p.active_timeline_id,timeline_name=p.timeline_name,output=str(output),preset=self.preset(),hardware=self.hardware.currentText(),burn=self.burn.isChecked(),audio=self.audio.isChecked(),state="Queued",elapsed=0.))); self.refresh()
     def refresh(self):
@@ -1059,7 +1062,7 @@ class DeliveryPage:
             colors={"Queued":"#bcc9d9","Rendering":"#8dbbe6","Complete":"#8bc6a7","Failed":"#ec998b"}
             color=colors.get(job["state"],"#bcc9d9")
             from .render_queue import RenderJobCard
-            item=QListWidgetItem(); item.setData(Qt.AccessibleTextRole,f"Job {index+1} · {job['state']} · {job['output']}"); item.setToolTip(job.get("error") or job["output"]); self.list.addItem(item)
+            item=QListWidgetItem(); item.setData(Qt.AccessibleTextRole,f"Job {index+1} · {job['state']} · {job['output']}"); item.setToolTip(job.get("error") or job.get("notice") or job["output"]); self.list.addItem(item)
             card=RenderJobCard(job,index+1,self.remove_specific_job); item.setSizeHint(QSize(260,max(104,card.sizeHint().height())+14)); self.list.setItemWidget(item,card)
         self.list.setCurrentRow(max(0,min(selected,len(self.jobs)-1)))
         if not self.running:
@@ -1080,7 +1083,7 @@ class DeliveryPage:
         if not 0<=index<len(self.jobs):return
         job=self.jobs[index]
         box=QMessageBox(self.window); box.setWindowTitle("Render job · "+job["state"]); box.setText(Path(job["output"]).name+"\n"+job["state"])
-        box.setInformativeText("The render failed. Review the details, correct the output or media issue, then retry." if job.get("error") else job["output"])
+        box.setInformativeText("The render failed. Review the details, correct the output or media issue, then retry." if job.get("error") else job.get("notice") or job["output"])
         if job.get("error"):box.setDetailedText(job["error"])
         box.exec()
     def remove_job(self):
@@ -1110,26 +1113,57 @@ class DeliveryPage:
     def render_all(self):
         if self.running:return
         self.window.transport.pause(); set_page(self.window,1)
-        self.running=True; self.render.setEnabled(False); self.next_job()
+        self.running=True; self.run_jobs=[]; self.render.setEnabled(False); self.next_job()
     def next_job(self):
         job=next((j for j in self.jobs if j["state"]=="Queued"),None)
-        if not job:self.running=False; self.clock.stop(); self.refresh(); return
+        if not job:self.running=False; self.clock.stop(); self.refresh(); self.taskbar_finished(); self.show_notices(); return
         self.bind_job(job)
         from .ui import Worker
         import threading
         self.render_cancel=threading.Event(); self.cancel_render.setEnabled(True)
         job["state"]="Rendering"; job['started_at']=time.monotonic(); job['elapsed']=0.; self.clock.start(); self.progress.setValue(0); self.refresh(); self.status.setText("Rendering · "+Path(job["output"]).name)
+        self.run_jobs.append(job); self.taskbar_progress(0)
         def run():
-            export(job["project"],job["output"],job["preset"],job["burn"],job["hardware"],self.window.settings.get("ffmpeg","ffmpeg"),lambda value,text:self.worker.signals.progress.emit((value,text)),cancel=self.render_cancel,export_audio=job["audio"])
+            job.pop('notice',None)
+            written=export(job["project"],job["output"],job["preset"],job["burn"],job["hardware"],self.window.settings.get("ffmpeg","ffmpeg"),lambda value,text:self.worker.signals.progress.emit((value,text)),cancel=self.render_cancel,export_audio=job["audio"],keep_both=True)
+            if written and written!=job["output"]:
+                from .output_swap import explain
+                job["notice"]=explain(job["output"],written); job["output"]=written
             return job
         self.worker=Worker(run); self.worker.signals.progress.connect(self.render_progress)
         self.worker.signals.result.connect(lambda _:self.complete(job,"Complete")); self.worker.signals.error.connect(lambda detail:self.complete(job,"Failed",detail)); self.window.start_worker(self.worker)
+    def taskbar_progress(self,value,busy=False):
+        """The whole queue on the taskbar button, so it only disappears when everything is done."""
+        from . import taskbar
+        if not hasattr(self,'taskbar'):self.taskbar=taskbar.TaskbarProgress(self.window)
+        done=max(0,len(self.run_jobs)-1); total=done+1+sum(j['state']=='Queued' for j in self.jobs)
+        self.taskbar.set(taskbar.BUSY if busy and total==1 else taskbar.NORMAL,(done+value)/total)
+    def taskbar_finished(self):
+        """Gone once finished. A failure turns red until the app is looked at, as vanishing would read as done."""
+        if not hasattr(self,'taskbar'):return
+        from . import taskbar
+        if any(j['state']=='Failed' for j in self.run_jobs) and not self.window.isActiveWindow():
+            self.taskbar.set(taskbar.ERROR,1.)
+            if not getattr(self,'_taskbar_watch',False):
+                self._taskbar_watch=True
+                from PySide6.QtWidgets import QApplication
+                QApplication.instance().applicationStateChanged.connect(self.taskbar_seen)
+        else:self.taskbar.clear()
+    def taskbar_seen(self,state):
+        if state==Qt.ApplicationActive and not self.running:self.taskbar.clear()
+    def show_notices(self):
+        # One message for the whole queue, and not modal to a render still running.
+        told=[job for job in self.jobs if job.get('notice') and not job.get('notice_shown')]
+        if not told:return
+        for job in told:job['notice_shown']=True
+        box=QMessageBox(QMessageBox.Information,'Saved under another name','\n\n'.join(job['notice'] for job in told),QMessageBox.Ok,self.window)
+        box.setAttribute(Qt.WA_DeleteOnClose); self._notice_box=box; box.open()
     def render_progress(self,data):
         if self.window.transport.closed:return
         busy=data[0]==0 and ('face/background' in data[1] or 'Checking available' in data[1])
         self.progress.setRange(0,0 if busy else 100)
         if not busy:self.progress.setValue(round(data[0]*100))
-        self.status.setText(data[1])
+        self.status.setText(data[1]); self.taskbar_progress(data[0],busy)
     def complete(self,job,state,error=""):
         if self.window.transport.closed:return
         self.progress.setRange(0,100)
@@ -1150,6 +1184,7 @@ class DeliveryPage:
         if not self.running:self.clock.stop()
         self.refresh()
         if self.running:self.next_job()
+        elif state=='Cancelled' and hasattr(self,'taskbar'):self.taskbar.clear()
     def cancel_current(self):
         if getattr(self,'render_cancel',None):self.render_cancel.set(); self.cancel_render.setEnabled(False); self.status.setText('Cancelling render…')
     def completed(self):
@@ -1198,6 +1233,9 @@ def build_workspace(w):
     w.preview=PreviewCanvas(); vr.addWidget(w.preview,1)
     from .preview_quality import PreviewQuality
     w.preview_quality=PreviewQuality(w); head.insertWidget(1,w.preview_quality)
+    # Far right of the same row: social-app safe-zone guide over the viewer.
+    from .safe_zone import SafeZone
+    w.safe_zone=SafeZone(w); head.addWidget(w.safe_zone)
     w.preview.transformChanged.connect(w.viewer_transform_changed); w.preview.captionTransformChanged.connect(w.viewer_caption_changed); w.preview.interactionFinished.connect(lambda _:w.model_changed()); w.preview.itemSelected.connect(w.select_item); w.preview.captionSelected.connect(w.select_caption); w.preview.cropRequested.connect(w.frame_source); w.preview.commandRequested.connect(w.viewer_command)
     controls=QHBoxLayout(); controls.addStretch(); controls.addWidget(tool_button("skip-back",lambda:w.seek(max(0,w.project.playhead-1/w.project.settings.fps)),"Previous frame")); controls.addWidget(tool_button("square",w.stop,"Stop · K")); w.play_button=tool_button("play",w.toggle_play,"Play / Pause · Space"); controls.addWidget(w.play_button); controls.addWidget(tool_button("skip-forward",lambda:w.seek(w.project.playhead+1/w.project.settings.fps),"Next frame")); w.loop_button=tool_button("repeat",lambda checked:setattr(w.transport,"loop",checked),"Loop timeline playback",True); controls.addWidget(w.loop_button); controls.addStretch(); vr.addLayout(controls); w.viewer_split.addWidget(viewer)
     tl=QWidget(); w.timeline_panel=tl; tl.setObjectName("timelinePanel"); layout=QVBoxLayout(tl); layout.setContentsMargins(0,0,0,0); layout.setSpacing(0); bar=QHBoxLayout(); w.timeline_bar=bar; bar.setContentsMargins(6,4,14,4)
@@ -1222,6 +1260,9 @@ def build_workspace(w):
     w.fullscreen_timeline.setAccessibleName('Fullscreen timeline');bar.addWidget(w.fullscreen_timeline)
     w.timeline_edit_tools=[w.select_tool,w.transform_box_tool,w.crop_tool,w.auto_layout_tool,w.blade_tool,w.retime_button,w.link_toggle,w.snap_tool,undo_tool,redo_tool]
     w.timeline_edit_tools.append(w.fullscreen_timeline)
+    # Only present while layers are hidden; the count says how many.
+    w.show_layers_button=button("Show all layers",lambda:w.timeline.show_layers(),quiet=True); w.show_layers_button.setIcon(lucide_icon("unfold-vertical"))
+    w.show_layers_button.setToolTip("Bring every hidden layer back to the timeline"); w.show_layers_button.hide(); bar.addWidget(w.show_layers_button)
     w.review_badge=QLabel("REVIEW ONLY · Scrub or play to preview"); w.review_badge.setObjectName("reviewBadge"); w.review_badge.hide(); bar.addWidget(w.review_badge); bar.addStretch(1)
     from .timeline_sessions import TimelineCombo
     w.timeline_selector=TimelineCombo(w,create=True);bar.addWidget(w.timeline_selector);bar.addStretch(1)
@@ -1232,6 +1273,9 @@ def build_workspace(w):
     from .monitor_control import MonitorControl
     w.monitor_control=MonitorControl(w); bar.addWidget(w.monitor_control); layout.addLayout(bar)
     w.timeline=TimelineWidget(); w.timeline.itemSelected.connect(w.select_item); w.timeline.playheadChanged.connect(w.seek); w.timeline.scrubFinished.connect(w.finish_scrub); w.timeline.itemChanged.connect(lambda _:w.model_changed()); w.timeline.mediaDropped.connect(w.add_media_to_track); w.timeline.mediaBatchDropped.connect(w.add_media_batch); w.timeline.titleDropped.connect(w.add_title_object); w.timeline.commandRequested.connect(w.timeline_command); w.timeline.bladeRequested.connect(w.split_at); w.timeline.captionBladeRequested.connect(w.split_caption_at); w.timeline.effectDropped.connect(lambda name,id:w.apply_effect_to(name,id)); w.timeline.captionSelected.connect(w.select_caption); w.timeline.transitionSelected.connect(w.select_transition)
+    def reflect_hidden_layers(count):
+        w.show_layers_button.setText(f"Show all layers ({count})"); w.show_layers_button.setVisible(count>0)
+    w.timeline.hiddenLayersChanged.connect(reflect_hidden_layers)
     w.timeline.setMinimumHeight(140); tl.setMinimumHeight(185)
     w.timeline.textEditRequested.connect(w.focus_timeline_text)
     w.timeline.effectUsed.connect(w.effects_panel.remember_used)

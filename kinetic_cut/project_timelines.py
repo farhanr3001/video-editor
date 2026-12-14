@@ -1,5 +1,5 @@
 """Named timeline content; assets and document identity belong to the project."""
-import copy
+import copy,hashlib,json,marshal
 from dataclasses import asdict,is_dataclass,fields
 
 STATE_FIELDS=('settings','timeline','captions','subtitle_style','extra_tracks','track_states',
@@ -8,13 +8,53 @@ IDENTITY_FIELDS=('active_timeline_id','timeline_name','timeline_number','other_t
 SHARED_FIELDS=('name','path','portable_media','created_at','render_history')
 
 
+class Parked(dict):
+    """A timeline that is not open. Its content is replaced, never edited in place,
+    so every copy of the project can share it and its saved text is made only once.
+    """
+    def __deepcopy__(self,memo):return self
+    def __copy__(self):return self
+
+
+def digest(row,remembered=False):
+    """Identity of one parked timeline's content, without where its playhead is.
+
+    Periodic recovery uses the remembered one; saving and closing check the content.
+    """
+    names=(row['id'],row['name'],row['number'],id(row['data'])); known=getattr(row,'known',None)
+    if remembered and known and known[0]==names:return known[1]
+    body=(row['id'],row['name'],row['number'],{k:v for k,v in row['data'].items() if k!='playhead'})
+    try:raw=marshal.dumps(body,2)
+    except ValueError:raw=json.dumps(body,sort_keys=True,default=str).encode()
+    value=hashlib.sha256(raw).hexdigest()
+    if isinstance(row,Parked):row.known=(names,value)
+    return value
+
+
+def row_text(row,change=None,kind='',remembered=False):
+    """JSON of one parked timeline, remembered until its content changes."""
+    key=(digest(row,remembered),row['data'].get('playhead')); saved=row.__dict__.setdefault('text',{}) if isinstance(row,Parked) else {}
+    if kind in saved and saved[kind][0]==key:return saved[kind][1]
+    body=dict(row)
+    if change:body['data']=copy.deepcopy(body['data']);change(body['data'])
+    text=json.dumps(body);saved[kind]=(key,text);return text
+
+
+def document_text(document,rows,indent=None):
+    """The document as JSON with already prepared texts for its parked timelines."""
+    if not rows:return json.dumps(document,indent=indent)
+    mark='parked-timelines-'+hashlib.sha256(''.join(rows).encode()).hexdigest()
+    text=json.dumps(dict(document,other_timelines=mark),indent=indent)
+    return text.replace('"'+mark+'"','['+','.join(rows)+']',1)
+
+
 def capture(project):
     def encode(value):
         if is_dataclass(value):return asdict(value)
         if isinstance(value,(list,tuple)):return [encode(v) for v in value]
         if isinstance(value,dict):return {k:encode(v) for k,v in value.items()}
         return copy.deepcopy(value)
-    return dict(id=project.active_timeline_id,name=project.timeline_name,number=project.timeline_number,
+    return Parked(id=project.active_timeline_id,name=project.timeline_name,number=project.timeline_number,
                 data={key:encode(getattr(project,key)) for key in STATE_FIELDS})
 
 

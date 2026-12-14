@@ -96,6 +96,7 @@ class VideoEngine:
 
     def run(self):
         import av
+        from .matte import packed, unpack
         try:
             with shared_file(self.path) as source:
                 accel = None
@@ -138,6 +139,7 @@ class VideoEngine:
                                 current = at
                                 if end <= target + .000001: continue
                                 pixels = frame.to_ndarray(format='rgba')
+                                if packed(self.path): pixels = unpack(pixels)
                                 image = QImage(pixels.data, pixels.shape[1], pixels.shape[0], pixels.strides[0], QImage.Format_RGBA8888).copy()
                                 image.setText('_kinetic_source_frame',repr((self.source_identity,round(at*1e6),round(end*1e6))))
                                 result = CpuFrame(image, at, end, generation); self.decoded += 1

@@ -44,6 +44,8 @@ def command(project,output,preset,burn_captions=True,hardware="Auto",ffmpeg="ffm
     if any(t.name in exact_names() and t.track in project.video_tracks and project.track_states.get(t.track,{}).get('visible',True) for t in project.transitions):raise ValueError('Paired transitions require exact export preparation')
     from .motion_audio import expanded
     project=expanded(project)
+    from .attached_image import expanded as attach_images
+    project=attach_images(project)
     from .exporter import _crop_filter,_target_size,_flip_filter,_encoder,_escape_ass_path
     project.ensure_track_model(); width=project.settings.width; height=project.settings.height; fps=project.settings.fps; duration=project.duration
     origin=0.
@@ -116,6 +118,9 @@ def command(project,output,preset,burn_captions=True,hardware="Auto",ffmpeg="ffm
             elif media.kind=="image":args += ["-framerate",str(fps),"-loop","1","-t",f"{source_duration+1.0:.6f}","-threads","2","-i",media.path]
             else:args += ["-ss",f"{item.in_point+elapsed*item.speed:.6f}","-t",f"{source_duration:.6f}","-threads","2","-i",media.path]
             source=f'{index}:v'; index+=1
+            from .matte import packed,unpack_filter
+            if not processed and packed(media.path):
+                labels=unpack_filter().replace('packed_',f'packed{n}_'); filters.append(f'[{source}]{labels}[straight{n}]'); source=f'straight{n}'
             if shared is not None and source_counts[shared]>1:
                 names=[f'shared{n}_{k}' for k in range(source_counts[shared])]
                 filters.append(f'[{source}]split={len(names)}'+''.join(f'[{name}]' for name in names))
@@ -187,8 +192,9 @@ def command(project,output,preset,burn_captions=True,hardware="Auto",ffmpeg="ffm
             chain=f"{'null' if processed or pixels_baked else _crop_filter(item)},scale={lw}:{lh}{_flip_filter(item)},format={pixel_format}"
             if animated:
                 crop=item.crop.clamped(); factor=max(width/max(1,media.width),height/max(1,media.height))*(.92 if item.role=='facecam' else 1.)
-                sx=f'max(32,min(8192,round({media.width*crop.width*factor:.10g}*({curve("scale")})/2)*2))'
-                sy=f'max(32,min(8192,round({media.height*crop.height*factor:.10g}*({curve("scale_y")})/2)*2))'
+                least=2 if media.kind=='image' else 32
+                sx=f'max({least},min(8192,round({media.width*crop.width*factor:.10g}*({curve("scale")})/2)*2))'
+                sy=f'max({least},min(8192,round({media.height*crop.height*factor:.10g}*({curve("scale_y")})/2)*2))'
                 chain=f'setpts=(PTS-STARTPTS)/{item.speed:.8f}+{elapsed:.8f}/TB,'+('null' if processed or pixels_baked else _crop_filter(item))+f",scale=w='{sx}':h='{sy}':eval=frame{_flip_filter(item)},format=rgba"
                 chain+=stable_canvas(media.width*crop.width*factor,media.height*crop.height*factor)
             if animated:
@@ -296,14 +302,15 @@ def command(project,output,preset,burn_captions=True,hardware="Auto",ffmpeg="ffm
 
 
 def append_audio(project,args,filters,index,duration):
+    from .audio_continuity import export_items
     labels=[]
-    for n,item in enumerate(i for i in project.timeline if i.track in project.audio_tracks and not i.muted and project.track_states.get(i.track,{}).get("visible",True) and not project.track_states.get(i.track,{}).get("muted",False)):
+    for n,item in enumerate(i for i in export_items(project) if not i.muted and project.track_states.get(i.track,{}).get("visible",True) and not project.track_states.get(i.track,{}).get("muted",False)):
         media=project.media_by_id(item.media_id)
         if not media or not (media.has_audio or media.kind=="audio"):continue
         args += ["-ss",f"{item.in_point:.6f}","-t",f"{item.source_duration:.6f}","-i",media.path]
         chain=audio_filters(item)
         if project.settings.noise_reduction:chain+=",afftdn=nf=-25"
-        chain+=f",adelay={round(item.start*1000)}:all=1"; label=f"audio{n}"; filters.append(f"[{index}:a]{chain}[{label}]"); index+=1; labels.append((label,item.role))
+        chain+=f",adelay={round(item.start*48000)}S:all=1"; label=f"audio{n}"; filters.append(f"[{index}:a]{chain}[{label}]"); index+=1; labels.append((label,item.role))
     filters.append(f"anullsrc=r=48000:cl=stereo:d={duration:.6f}[silence]")
     speech=[label for label,role in labels if role!="music"]; music=[label for label,role in labels if role=="music"]
     filters.append("[silence]"+"".join(f"[{label}]" for label in speech)+f"amix=inputs={len(speech)+1}:duration=first:normalize=0[speechmix]")

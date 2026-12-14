@@ -102,7 +102,15 @@ Supported atomic operation families:
 | `settings`, `subtitle_style` | Partial `values` using fields from capabilities. |
 | `rename_project` | `name`. |
 | `add_track` | `kind`: `video` or `audio`; inspect returned IDs before using a new lane. |
-| `track` | Existing `track`; optional `name`, `states` (`locked`, `visible`, `muted`). |
+| `track` | Existing `track`; optional `name`, `states` (`locked`, `visible`, `muted`, `hidden`). A hidden layer still plays and exports, but is out of view in the editor and protected from edits; `locked` set while hidden applies once it is shown. `get_state.hidden_tracks` lists them. |
+| `move` | `delta` seconds, and either `ids` and/or `caption_ids`, or `from`: everything starting at or after that time, optionally only on `tracks` (may include `subtitle_1`). `linked` (default true, with `ids`) adds linked clips. Transitions between moved clips and captions linked to them go along. Refused when it would cover something outside the move, unless `overwrite: true`. |
+| `insert_space` | `at`, `duration`, optional `tracks`. Splits clips and captions crossing that time and moves everything after it later. |
+| `close_gaps` | `track`, optional `start`, `end`, `max_gap`, `overwrite`. Closes empty stretches between the clips of one layer; linked clips and captions follow. Holes between linked pieces of one clip (cut words) stay. `editor_command` `delete_gaps` closes gaps across the whole timeline. |
+| `duplicate` | `ids` and/or `caption_ids`, optional `start` for the earliest copy (default: right after the originals), `linked`, `overwrite`. Linked captions are copied as well; `details` returns `id_map`. |
+| `update_many` | `collection` (default `timeline`), then `ids` with one `values` object for all, or `rows` of `{id, values}`. |
+| `link_captions` | `caption_ids`, optional `unlink`. A linked caption follows its clip through moves, trims, splits and retiming, including its word timing. A linked `split` also cuts the caption there, each half keeping its own words (new caption IDs); a caption whose words all fall on one side stays whole. Trimming a clip hides the linked captions (or words) beyond the new edge; extending it brings them back. `hidden_captions` on a clip counts them. `linked_clip` in state output names the clip. Setting a caption's `start` or `end` directly unlinks it. |
+| `create_compound` | `ids`, `caption_ids`, `name`, `linked` (default true). Nests the clips with their linked captions; `details` returns `media_id` and `clip_ids`. |
+| `rename_compound` | `id` (compound clip or media ID), `name`. |
 | `duplicate_track`, `delete_track`, `move_track` | Existing `track`; move `direction`: -1 or 1. Respect minimum-track/lock guards. |
 | `insert_media` | Pool `ids`, `start`, `track`; uses normal insertion planning, including linked source audio when applicable. |
 | `insert_clip` | `media_id`, existing `track`, `start`, `duration`, `in_point`, optional `role`, `gain_db`, fades, `crop`, `transform`, `effects`. By default this creates one explicit clip; pass `with_audio: true` (video media with audio) to also create its linked `source_audio` clip on `audio_track` (default: the first unlocked audio track; optional `audio_id`). Both ids are returned in `created_ids`. |

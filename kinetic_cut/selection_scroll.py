@@ -100,13 +100,14 @@ class TimelineMarquee(QObject):
                 ids.update(self.links.get(key,()))
         ids=t.marquee_initial|ids; captions=t.marquee_caption_initial|captions
         changed=ids!=t.selected_ids or captions!=t.selected_caption_ids
-        changed_ids=ids^t.selected_ids; changed_captions=captions^t.selected_caption_ids
+        changed_ids=ids^t.selected_ids; shown=t.shown_captions() if changed else set()
         t.selected_ids=ids; t.selected_id=t.selected_id if t.selected_id in ids else next(iter(ids),''); t.selected_caption_ids=captions; t.selected_caption=next(iter(captions),'')
         if changed:
             if t.selected_id:t.itemSelected.emit(t.selected_id)
             else:t.captionSelected.emit(t.selected_caption)
             t.selected_caption_ids=captions; t.selected_caption=next(iter(captions),'')
         if changed:
+            changed_captions=shown^t.shown_captions()  # Including captions lit up by their clip.
             damage=QRegion()
             for identifier in changed_ids:
                 item=t.project.item_by_id(identifier)

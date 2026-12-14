@@ -115,6 +115,7 @@ class PreviewCanvas(QWidget):
         self.drag_handle: int | str | None = None
         self.transform_controls_visible = True
         self.read_only = False
+        self.safe_zone = ''  # Social-app guide key (safe_zone.KEYS); viewer chrome, never exported.
         self.setMinimumSize(240, 160)
         # This canvas paints every pixel itself. Do not propagate every video
         # frame through the styled parent/backing store and repaint its siblings.
@@ -702,6 +703,7 @@ class PreviewCanvas(QWidget):
                     self.text_rects[('caption',caption.id)]=draw_caption(painter,self.project,caption,frame_rect)
         else:
             overlay,vision_notice=self._paint_scene(painter,frame_rect)
+        self._draw_safe_zone(painter,frame_rect)
         if self.transform_controls_visible:
             if overlay:self._draw_transform_box(painter,*overlay)
             ids=getattr(getattr(self.window(),"timeline",None),"selected_ids",set())
@@ -723,6 +725,13 @@ class PreviewCanvas(QWidget):
         if pending:
             message='Compound preview unavailable — right-click clip to retry' if pending.path in getattr(self,'compound_failures',set()) else 'Compound preview is preparing · '+pending.name
             painter.setPen(QColor('#ffdd88')); painter.setFont(QFont('Segoe UI',9)); painter.drawText(frame_rect.adjusted(8,8,-8,-8),Qt.AlignBottom|Qt.AlignHCenter|Qt.TextWordWrap,message)
+
+    def _draw_safe_zone(self,painter,frame_rect):
+        # Shared by the compatibility painter and the GPU controls image.
+        key=getattr(self,'safe_zone','')
+        if not key:return False
+        from .safe_zone import draw
+        return draw(painter,key,self.project,frame_rect)
 
     def _draw_effect_center(self,painter,frame_rect):
         win = self.window()
@@ -760,6 +769,10 @@ class PreviewCanvas(QWidget):
             trans = self.project.transition_at_time(track, self.project.playhead) if getattr(self.project, "transitions", None) else None
             if trans:
                 self._draw_layer_transition(painter, track, trans, frame_rect)
+                attached=self._active(track)
+                if attached:
+                    from .attached_image import draw as draw_attached
+                    draw_attached(painter,self.project,attached,frame_rect,self.still_cache)
                 p_val = trans.progress(self.project.playhead)
                 chosen_id = trans.right_item_id if p_val >= 0.5 and trans.right_item_id else (trans.left_item_id or trans.right_item_id)
                 if chosen_id == self.selected_item_id and self.transform_controls_visible:
@@ -801,6 +814,8 @@ class PreviewCanvas(QWidget):
                 if notice:
                     vision_notice = notice
                 self._draw_layer_item(painter, item, image, target, frame_rect)
+                from .attached_image import draw as draw_attached
+                draw_attached(painter,self.project,self._active(track),frame_rect,self.still_cache)
                 if item.id == self.selected_item_id and self.transform_controls_visible and not item.keyframes:
                     overlay = (item, target)
         from .visuals import draw_caption
@@ -1289,14 +1304,24 @@ class TimelineWidget(QAbstractScrollArea):
         if pos.x()>=self.LABEL_WIDTH and hasattr(self,"add_clipboard_actions"):self.add_clipboard_actions(menu,False)
         add_video=menu.addAction("Add Video Track"); add_audio=menu.addAction("Add Audio Track")
         duplicate=menu.addAction("Duplicate Layer") if track in self.project.video_tracks+self.project.audio_tracks else None
+        gaps=menu.addAction("Close Gaps on This Layer") if duplicate is not None else None
+        if gaps is not None:gaps.setEnabled(not self.project.track_states.get(track,{}).get("locked",False))
         if track:
-            menu.addSeparator(); up=menu.addAction("Move Track Up"); down=menu.addAction("Move Track Down"); rename=menu.addAction("Rename Track…"); delete=menu.addAction(lucide_icon("trash-2"),"Delete Track")
-        else:up=down=rename=delete=None
+            menu.addSeparator(); up=menu.addAction("Move Track Up"); down=menu.addAction("Move Track Down"); rename=menu.addAction("Rename Track…"); hide=menu.addAction(lucide_icon("fold-vertical"),"Hide Layer"); delete=menu.addAction(lucide_icon("trash-2"),"Delete Track")
+        else:up=down=rename=hide=delete=None
+        hidden=self.project.hidden_tracks(); shown={}
+        if hidden:
+            menu.addSeparator(); everything=menu.addAction(lucide_icon("unfold-vertical"),"Show All Layers"); shown[everything]=hidden
+            single=menu.addMenu("Show Layer")
+            for lane in hidden:shown[single.addAction("Subtitle" if lane=="subtitle_1" else self.project.track_names.get(lane,lane))]=[lane]
         menu.addSeparator(); empty=menu.addAction("Delete Empty Tracks"); chosen=menu.exec(event.globalPos())
         if chosen is None:return
         if chosen==add_video:self.commandRequested.emit("add_video",track)
         elif chosen==add_audio:self.commandRequested.emit("add_audio",None)
         elif duplicate is not None and chosen==duplicate:self.commandRequested.emit("duplicate_track",track)
+        elif gaps is not None and chosen==gaps:self.commandRequested.emit("close_track_gaps",track)
+        elif hide is not None and chosen==hide:self.hide_layer(track)
+        elif chosen in shown:self.show_layers(shown[chosen])
         elif chosen==up:self.commandRequested.emit("move_track_up",track)
         elif chosen==down:self.commandRequested.emit("move_track_down",track)
         elif chosen==rename:self.commandRequested.emit("rename_track",track)
@@ -1391,5 +1416,6 @@ class CropDialog(QDialog):
 
 def extract_frame(path: str, at: float, ffmpeg: str = "ffmpeg", *, cancel_check=None) -> QImage:
     from .process import run_cancellable
-    result=run_cancellable([ffmpeg,"-hide_banner","-loglevel","error","-ss",f"{at:.4f}","-i",path,"-frames:v","1","-f","image2pipe","-vcodec","png","-"],capture_output=True,cancel_check=cancel_check)
+    from .matte import packed,unpack_filter
+    result=run_cancellable([ffmpeg,"-hide_banner","-loglevel","error","-ss",f"{at:.4f}","-i",path,*(["-vf",unpack_filter()] if packed(path) else []),"-frames:v","1","-f","image2pipe","-vcodec","png","-"],capture_output=True,cancel_check=cancel_check)
     image=QImage(); image.loadFromData(result.stdout,"PNG"); return image

@@ -146,6 +146,67 @@ def run(output):
     check("no audio preparation for plain trims", not transport.audio_pending and not transport.audio_cache)
     check("decoder count stays bounded", len(transport.decoders) <= 3)
 
+    # Continuous blade cuts must keep the same real decoder and PCM clock.
+    # QAudioBufferOutput is a decoded-buffer check, not speaker loopback.
+    boundary_rows=[];boundary_starts=[]
+    old_create=original_create
+    def boundary_create(key,media,video,audio_path):
+        result=old_create(key,media,video,audio_path)
+        if not video:
+            player=transport.decoders[key][0]
+            native_play=player.play
+            def begin():
+                boundary_starts.append(dict(key=repr(key),clock=time.monotonic(),position=transport.position))
+                native_play()
+            player.play=begin
+            def receive(buffer):
+                if buffer.isValid() and transport.playing:
+                    boundary_rows.append(dict(key=repr(key),start=buffer.startTime(),duration=buffer.duration(),
+                                              position=transport.position,frames=buffer.frameCount()))
+            player.audioBufferOutput().audioBufferReceived.connect(receive,Qt.QueuedConnection)
+        return result
+    transport.create_decoder=boundary_create
+    continuous_cases=[]
+    for path in (source,compressed):
+        for fps in (30,60):
+            media=MediaItem('continuous',str(path),'audio',path.name,3,has_audio=True)
+            project=Project(settings=ProjectSettings(fps=fps),media=[media],timeline=[
+                TimelineItem('continuous-left','continuous','audio_1',0,3)])
+            for stamp in (.9,1.0417,1.35,1.7123):
+                item=next(i for i in project.timeline if i.start<stamp<i.start+i.duration)
+                project.split(item.id,stamp)
+            window.set_project(project);transport.seek(.6)
+            check(f'{path.suffix}-{fps} continuous source loads',until(lambda:not transport._loading_audio_seeks))
+            wait(50);boundary_rows.clear();boundary_starts.clear()
+            transport.play()
+            check(f'{path.suffix}-{fps} plays across four unchanged splits',until(lambda:transport.position>2.05))
+            transport.pause()
+            rows=list(boundary_rows)
+            keys={row['key'] for row in rows}
+            check(f'{path.suffix}-{fps} one uninterrupted audio player',len(keys)==1 and len(boundary_starts)==1)
+            check(f'{path.suffix}-{fps} receives audio on both sides',any(r['start']<850000 for r in rows) and any(r['start']>1800000 for r in rows))
+            gaps=[b['start']-(a['start']+a['duration']) for a,b in zip(rows,rows[1:])]
+            check(f'{path.suffix}-{fps} continuous decoded sample timestamps',all(abs(gap)<=1 for gap in gaps))
+            continuous_cases.append(dict(source=path.suffix,fps=fps,players=len(keys),play_calls=len(boundary_starts),buffers=len(rows),max_sample_gap_us=max(map(abs,gaps),default=0)))
+
+    # Different files still need separate sources: prime them beforehand and
+    # hand over at the audio edge, independently of video-frame tick cadence.
+    second=out/'second-source.wav';second.write_bytes(source.read_bytes())
+    project=Project(settings=ProjectSettings(fps=30),media=[
+        MediaItem('first-file',str(source),'audio','First',3,has_audio=True),
+        MediaItem('second-file',str(second),'audio','Second',3,has_audio=True)],timeline=[
+        TimelineItem('first','first-file','audio_1',0,.9137),
+        TimelineItem('second','second-file','audio_1',.9137,1.5,in_point=1.2)])
+    window.set_project(project);transport.seek(.5);wait(300);boundary_starts.clear();boundary_rows.clear()
+    transport.play();check('different files play through join',until(lambda:transport.position>1.5));transport.pause()
+    starts=[r for r in boundary_starts if 'second-file' in r['key']]
+    check('different file is started once',len(starts)==1)
+    check('different file handoff is scheduled at its audio edge',bool(starts) and 0<=starts[0]['position']-.9137<.025)
+    check('different file receives its retained source samples',any('second-file' in r['key'] and r['start']>=1199000 for r in boundary_rows))
+    report['continuous_audio_cases']=continuous_cases
+    report['different_file_handoff']=dict(starts=starts,decoded_buffer_check=True,speaker_loopback=False)
+    save()
+
     # Deliberately distinguish the two retained intervals visually. Reusing an
     # unpositioned player would otherwise leave a plausible-looking old frame.
     video = out/"marked-video.mp4"
@@ -187,6 +248,30 @@ def run(output):
     check("native video shared decoder enters retained green section", green)
     report["video_diagnostics"] = gpu.diagnostics()
     check("video remains GPU rendered", report["video_diagnostics"].get("graphics_backend") == "Direct3D11")
+    # Exercise the complete native GPU video-export/mux path too, rather than
+    # treating the standalone audio graph checks as a packaged export proof.
+    from .exporter import export,ExportPreset
+    import copy
+    export_project=Project(settings=ProjectSettings(width=640,height=360,fps=60),media=[media,
+        MediaItem('export-audio',str(source),'audio','Reference',3,has_audio=True)],timeline=[
+        TimelineItem('export-video','video','video_1',0,3),
+        TimelineItem('export-audio','export-audio','audio_1',0,3)])
+    reference_audio=None
+    report['export_continuity']=[]
+    for label,split in (('unsplit',False),('split',True)):
+        candidate=copy.deepcopy(export_project)
+        if split:
+            for stamp in (.17329,.42812,.90071,1.13509,1.63123):
+                clip=next(i for i in candidate.timeline if i.track=='audio_1' and i.start<stamp<i.start+i.duration)
+                candidate.split(clip.id,stamp)
+        target=out/(label+'-gpu-export.mp4');messages=[]
+        export(candidate,str(target),ExportPreset('Audio boundary verification','h264',4,192,'Diagnostic'),False,'NVIDIA',progress=lambda value,text:messages.append(text))
+        native=any('Direct3D11 composition / NVENC' in message for message in messages)
+        check(label+' export uses native GPU path',native)
+        decoded=process(['ffmpeg','-v','error','-i',str(target),'-f','s16le','-acodec','pcm_s16le','pipe:1'],check=True,capture_output=True).stdout
+        if reference_audio is None:reference_audio=decoded
+        check(label+' full GPU export audio matches unsplit reference',decoded==reference_audio)
+        report['export_continuity'].append(dict(name=label,native_gpu=native,decoded_bytes=len(decoded),matches_reference=decoded==reference_audio))
     window._project_clean = True
     window.close()
     check("normal diagnostic close", until(lambda: not window.isVisible()))

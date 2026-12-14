@@ -2048,6 +2048,15 @@
       "engine": "existing Qt Quick / Direct3D 11 transition shader",
       "source": "lake.jpg + camera.jpg",
       "decoded_frames": 96
+    },
+    "Attach Image": {
+      "version": 1,
+      "category": "Graphics",
+      "thumbnail": "8ecd7bb7b91e3047.webp",
+      "preview": null,
+      "temporal": false,
+      "engine": "Qt Quick / Direct3D 11 motion stage",
+      "source": "designed motion graphics"
     }
   }
 }

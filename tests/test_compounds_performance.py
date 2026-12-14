@@ -6,6 +6,15 @@ from PySide6.QtGui import QImage,QColor
 from kinetic_cut.model import Project,MediaItem,TimelineItem,Caption,Transform
 from kinetic_cut.compounds import create,content,update_asset,render_asset,validate
 
+
+def first_frame(path):
+    """Straight RGBA, whichever way the transparency is stored."""
+    from kinetic_cut.gpu_export_decode import Source
+    source=Source(str(path),0.)
+    try:return source.frame(0.).copy()
+    finally:source.close()
+
+
 class CompoundTests(unittest.TestCase):
     def setUp(self):
         self.temp=tempfile.TemporaryDirectory(); self.root=Path(self.temp.name)
@@ -51,16 +60,13 @@ class CompoundTests(unittest.TestCase):
                 w.undo(); self.assertEqual(w.project.media_by_id(outer.media_id).duration,1)
                 w.redo(); self.assertEqual(w.project.media_by_id(outer.media_id).duration,2)
             finally:w.close(); w.deleteLater(); QApplication.processEvents()
-    def test_lossless_nested_cache_real_export(self):
-        from kinetic_cut.process import run
+    def test_nested_cache_real_export(self):
         asset,clips=create(self.p,{'v'},{'c'},'Inner')
         # Cache represents child-local time; its duration is independent of parent placement.
         path=render_asset(asset); self.assertTrue(Path(path).is_file())
-        result=run(['ffmpeg','-v','error','-i',path,'-frames:v','1','-f','rawvideo','-pix_fmt','rgb24','-'],capture_output=True,check=True)
-        self.assertEqual(len(result.stdout),160*90*3)
+        inner=first_frame(path); self.assertEqual(inner.shape,(90,160,4))
         outer,_=create(self.p,{i.id for i in clips},set(),'Outer'); second=render_asset(outer)
-        result2=run(['ffmpeg','-v','error','-i',second,'-frames:v','1','-f','rawvideo','-pix_fmt','rgb24','-'],capture_output=True,check=True)
-        self.assertEqual(result.stdout,result2.stdout)
+        self.assertLess(abs(inner.astype(int)-first_frame(second).astype(int)).mean(),2.)
     def test_render_history_does_not_invalidate_nested_visual_cache(self):
         from kinetic_cut.compounds import cache_path
         body=content(self.p);before=cache_path(body);original=copy.deepcopy(body)
@@ -82,11 +88,9 @@ class CompoundTests(unittest.TestCase):
         data={'media':[{'id':'same','compound':{'media':[]}}]}
         with self.assertRaises(ValueError):validate(data,('same',))
     def test_cache_keeps_transparent_uncovered_pixels(self):
-        from kinetic_cut.process import run
         self.p.captions=[]; self.p.timeline[0].transform.scale=.5
         asset,_=create(self.p,{'v'},set(),'Transparent inset')
-        result=run(['ffmpeg','-v','error','-i',render_asset(asset),'-frames:v','1','-f','rawvideo','-pix_fmt','rgba','-'],capture_output=True,check=True)
-        self.assertEqual(result.stdout[3],0); self.assertEqual(result.stdout[(45*160+80)*4+3],255)
+        pixels=first_frame(render_asset(asset)); self.assertEqual(pixels[0,0,3],0); self.assertEqual(pixels[45,80,3],255)
     def test_compound_thumbnail_immediate_and_rendered(self):
         asset,clips=create(self.p,{'v'},{'c'},'Thumb test')
         # Immediate inheritance at creation time:

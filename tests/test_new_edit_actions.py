@@ -8,7 +8,7 @@ from PySide6.QtGui import QImage,QMouseEvent,QWheelEvent,QDragEnterEvent,QDropEv
 from PySide6.QtWidgets import QApplication
 from PySide6.QtTest import QTest
 from kinetic_cut.model import Project,MediaItem,TimelineItem,Caption,CaptionStyle
-from kinetic_cut.timeline_actions import delete_gaps,aligned_linked_av,keep_audio_ranges,complement
+from kinetic_cut.timeline_actions import delete_gaps,silence_targets,curse_targets,pack_linked,cut_audio,continuous_runs,complement
 from kinetic_cut.profanity import censor_text,contains_curse
 # Initialize native Qt SVG bindings before the speech-service sys.modules mock.
 # Restoring that mock must not unload/reimport a native PySide extension.
@@ -43,30 +43,61 @@ class NewActionModelTests(unittest.TestCase):
         self.assertEqual(p.item_by_id("sfx").duration,1)
     def test_audio_cut_keeps_video_and_other_clips_fixed(self):
         p=self.story(); audio=p.item_by_id("1-audio_1"); audio.speed=2; audio.in_point=4; before=copy.deepcopy(p.timeline)
-        ids=keep_audio_ranges(p,audio,[(0,1),(2,4),(4.5,5)])
+        ids=cut_audio(p,[audio],[(9,10),(12,12.5)])
         clips=[p.item_by_id(id) for id in ids]; self.assertEqual([(i.start,i.duration,i.in_point) for i in clips],[(8,1,4),(10,2,8),(12.5,.5,13)])
-        self.assertTrue(all(i.link_id=="" for i in clips))
+        self.assertEqual(len(p.linked_items(clips[0])),len(p.video_tracks[:3])+3)  # Still moves with its video.
         self.assertEqual([i for i in p.timeline if i.id not in ids],[i for i in before if i.id!=audio.id])
     def test_silence_local_pack_keeps_links_trims_speed_and_outside_timing(self):
         p=self.story(); audio=p.item_by_id("1-audio_1")
         for item in p.linked_items(audio):item.speed=2; item.in_point=3; item.transform.x=.3
-        keep_audio_ranges(p,audio,[(1,2),(3,5)],True)
+        pack_linked(p,audio,[(1,2),(3,5)])
         for lane in p.video_tracks[:3]+["audio_1"]:
             clips=sorted((i for i in p.timeline if i.track==lane),key=lambda i:i.start)
             self.assertEqual([i.start for i in clips],[0,8,9,18]); self.assertEqual([i.in_point for i in clips[1:3]],[5,9])
             self.assertEqual([i.transform.x for i in clips[1:3]],[.3,.3])
         self.assertEqual(len(p.linked_items(next(i for i in p.timeline if i.start==8))),4)
         self.assertEqual(p.item_by_id("sfx").start,10)
-    def test_silence_requires_aligned_unlocked_av(self):
-        p=self.story(); audio=p.item_by_id("1-audio_1"); audio.link_id=""
-        with self.assertRaisesRegex(ValueError,"linked"):aligned_linked_av(p,audio)
-        audio.link_id=None; p.item_by_id("1-video_1").duration=4
-        with self.assertRaisesRegex(ValueError,"same timeline"):aligned_linked_av(p,audio)
-        p.item_by_id("1-video_1").duration=5; p.track_states["video_1"]["locked"]=True
-        with self.assertRaisesRegex(ValueError,"Unlock"):aligned_linked_av(p,audio)
+    def test_silence_targets_every_linked_layer_and_respects_locks(self):
+        p=self.story(); audio=p.item_by_id("1-audio_1")
+        self.assertEqual({i.track for i in silence_targets(p,audio)},{*p.video_tracks[:3],"audio_1"})
+        with self.assertRaisesRegex(ValueError,"audio clip"):silence_targets(p,p.item_by_id("1-video_1"))
+        p.track_states["video_1"]["locked"]=True
+        with self.assertRaisesRegex(ValueError,"Unlock"):silence_targets(p,audio)
+        audio.link_id=""; self.assertEqual(silence_targets(p,audio),[audio])  # Audio alone is fine.
+    def test_silence_cuts_layers_of_different_lengths_at_the_same_moments(self):
+        p=self.story(); video=p.item_by_id("1-video_1"); video.duration=4; video.start=9; video.in_point=1
+        pack_linked(p,p.item_by_id("1-audio_1"),[(0,2),(3,5)])
+        at=lambda lane:sorted((i.start,i.duration,i.in_point) for i in p.timeline if i.track==lane and 8<=i.start<18)
+        self.assertEqual(at("audio_1"),[(8,2,0),(10,2,3)]); self.assertEqual(at("video_1"),[(9,1,1),(10,2,3)])
+    def test_curse_cut_then_silence_keeps_the_hole_and_every_layer_together(self):
+        p=self.story(); audio=p.item_by_id("1-audio_1"); cut_audio(p,[audio],[(9,9.2)])
+        pieces=[i for i in p.linked_items(p.item_by_id("1-video_1")) if i.track=="audio_1"]
+        self.assertEqual(len(pieces),2); self.assertEqual(continuous_runs(pieces),[("movie",0,5,8,1)])
+        pack_linked(p,pieces[0],[(0,3),(4,5)])
+        at=lambda lane:[(round(i.start,3),round(i.duration,3)) for i in sorted(p.timeline,key=lambda i:i.start) if i.track==lane and 8<=i.start<18]
+        self.assertEqual(at("audio_1"),[(8,1),(9.2,1.8),(11,1)]); self.assertEqual(at("video_1"),[(8,3),(11,1)])
+    def test_curse_targets_cover_the_voice_layer_but_not_music_or_video(self):
+        p=self.story(); p.item_by_id("2-audio_1").role="music"
+        main,linked=curse_targets(p,p.item_by_id("0-audio_1"))
+        self.assertEqual([i.id for i in main],["0-audio_1","1-audio_1"]); self.assertEqual(linked,[])
+    def test_holes_survive_linked_trim_split_and_speed(self):
+        def made():
+            p=self.story(); p.media[0].duration=60; cut_audio(p,[p.item_by_id("1-audio_1")],[(9,9.2),(11,11.2)])
+            ids=[i.id for i in p.linked_items(p.item_by_id("1-video_1"))]; return p,ids
+        at=lambda p:[(round(i.start,3),round(i.start+i.duration,3)) for i in sorted(p.timeline,key=lambda i:i.start) if i.track=="audio_1" and 8<=i.start<18]
+        p,ids=made(); p.trim_items(ids,1,"right",primary="1-video_1")
+        self.assertEqual(at(p),[(8,9),(9.2,11),(11.2,14)]); self.assertEqual(p.item_by_id("1-video_1").duration,6)
+        p,ids=made(); middle=next(i for i in p.timeline if i.track=="audio_1" and i.start==9.2)
+        p.trim_items(ids,-.5,"right",primary=middle.id)
+        self.assertEqual(at(p),[(8,9),(9.2,10.5),(11.2,13)]); self.assertEqual(p.item_by_id("1-video_1").duration,5)
+        p,ids=made(); right=p.split_selection(["1-video_1"],10,True)
+        group={i.start for i in p.linked_items(p.item_by_id(right[0])) if i.track=="audio_1"}; self.assertEqual(group,{10,11.2})
+        p,ids=made(); p.retime_items(ids,2); self.assertEqual(at(p),[(8,8.5),(8.6,9.5),(9.6,10.5)])
     def test_censor_preserves_punctuation_case_and_innocent_substrings(self):
         self.assertEqual(censor_text("Fuck, SHIT! class Scunthorpe assess."),"F***, SH**! class Scunthorpe assess.")
         self.assertTrue(contains_curse("(fucking)")); self.assertFalse(contains_curse("classic assignment"))
+        self.assertEqual(censor_text("damn, goddamn it DUMBASS motherfucker"),"damn, goddamn it DUMBA** motherf*****")
+        self.assertTrue(contains_curse("f***ing")); self.assertFalse(contains_curse("a 5* review, 2 ** 3"))
     def test_cut_recognition_requires_real_word_timestamps(self):
         from kinetic_cut.captions import transcribe,CaptionBackendError
         class Model:
@@ -181,10 +212,10 @@ class NewActionUITests(unittest.TestCase):
             w.set_project(NewActionModelTests().story()); original=copy.deepcopy(w.project.to_dict()["timeline"])
             jobs.clear()  # Ignore project-load indexing jobs.
             w.apply_effect_to("Cut curse words","1-audio_1"); self.assertEqual(len(jobs),1)
-            jobs.pop().signals.result.emit(([(0,1),(2,5)],1))
+            jobs.pop().signals.result.emit([(9,10)])
             self.assertEqual(len(w.project.timeline),len(original)+1); self.assertEqual(w.project.item_by_id("1-video_1").duration,5)
             w.undo(); self.assertEqual(w.project.to_dict()["timeline"],original)
-            w.apply_effect_to("Remove Silence","1-audio_1"); jobs.pop().signals.result.emit(([(1,2),(3,5)],0))
+            w.apply_effect_to("Remove Silence","1-audio_1"); jobs.pop().signals.result.emit([(1,2),(3,5)])
             self.assertEqual(len(w.project.timeline),len(original)+4); self.assertEqual(w.project.item_by_id("2-video_1").start,18)
             w.undo(); self.assertEqual(w.project.to_dict()["timeline"],original)
     def test_audio_result_rejects_changed_clip_without_partial_edit(self):
@@ -192,7 +223,7 @@ class NewActionUITests(unittest.TestCase):
         with patch.object(w.transport,"sync"),patch.object(w,"seek"),patch.object(w,"start_worker",side_effect=jobs.append):
             w.set_project(NewActionModelTests().story()); w.apply_effect_to("Cut curse words","1-audio_1")
             w.project.item_by_id("1-audio_1").start+=1; before=copy.deepcopy(w.project.to_dict()["timeline"])
-            jobs.pop().signals.result.emit(([(0,1),(2,5)],1)); self.assertEqual(w.project.to_dict()["timeline"],before)
+            jobs.pop().signals.result.emit([(9,10)]); self.assertEqual(w.project.to_dict()["timeline"],before)
     def test_colour_sampler_maps_letterboxed_pixels(self):
         from kinetic_cut.chroma_dialog import SampleImage
         v=SampleImage(); v.resize(400,400); v.image=QImage(200,100,QImage.Format_RGB32); v.image.fill(Qt.green); chosen=[]; v.picked.connect(chosen.append)

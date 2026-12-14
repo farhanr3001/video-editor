@@ -38,7 +38,7 @@ def shader_supported(item):
     if abs(item.contrast-1)>.001 and not item.colour_grade:return False
     if item.composite_mode!='Normal':return False
     effects=[e for e in item.effects if e.get('enabled',True)]
-    return all(e.get('name')=='Gaussian Blur' or e.get('category')=='Visual FX' or e.get('name') in CREATIVE_NAMES for e in effects) and sum(e.get('name')=='Gaussian Blur' for e in effects)<=1
+    return all(e.get('name')=='Gaussian Blur' or e.get('category')=='Visual FX' or e.get('name')=='Attach Image' or e.get('name') in CREATIVE_NAMES for e in effects) and sum(e.get('name')=='Gaussian Blur' for e in effects)<=1
 
 def transition_supported(project,transition):
     from .animated_transitions import ALL_NAMES
@@ -91,9 +91,9 @@ class GpuPreview(Surface):
         # survive an explicit Cache Manager clear in another process.
         if self.worker:self.worker.close()
         self.schedule()
-    def cpu_media(self,media_id):
+    def cpu_media(self,media_id,project=None):
         if hasattr(self,'_forced_cpu_media'):return media_id in self._forced_cpu_media
-        p=self.canvas.project
+        p=project or self.canvas.project
         if p is None:return False
         revision=(id(p),p.__dict__.get('_edit_revision',0))
         if getattr(self,'_cpu_revision',None)!=revision:
@@ -108,8 +108,10 @@ class GpuPreview(Surface):
     def create_source(self,key,media):
         old=self.sources.get(key)
         if old:self.retired_sources.append(old)
+        from .matte import packed
         source=self.create('GpuSource.qml',self.item('sources'))
         source.setProperty('pixelWidth',max(1,media.width));source.setProperty('pixelHeight',max(1,media.height))
+        source.setProperty('packed',packed(media.path))
         self.sources[key]=dict(item=source,texture=source.findChild(QQuickItem,'texture'),ready=False,stamp=None)
         sink=source.property('sink');sink._frame_stamp=None;sink._kinetic_gpu_texture=True
         self.sources[key]['probe']=self.timing.watch(sink) if self.timing else None
@@ -271,6 +273,9 @@ class GpuPreview(Surface):
             evaluated_items[original.id]=shown_item
             target=frame if shown_item.role=='background' else c._layer_rect(shown_item,self.identity_image,frame,shown_item.role=='facecam')
             self.targets.append((shown_item,self.identity_image,target))
+        # The selection frame of a compound whose own clips are on screen.
+        for item in items:
+            if item.id in getattr(c.window(),'live_compounds',()):self.targets.append((item,self.identity_image,c._layer_rect(item,self.identity_image,frame,False)))
         valid_bounds={i.id for i in active.values()}|legacy_ids|{cap.id for cap in captions}
         self.bounds={key:value for key,value in self.bounds.items() if key[1] in valid_bounds}
         entries=[];visible_pairs=set()
@@ -292,17 +297,26 @@ class GpuPreview(Surface):
             else:entries.append((z,track,active.get(track),trans,None))
         for track,pair in self.transition_pairs.items():
             if track not in visible_pairs:pair.setVisible(False)
+        # Pictures attached to a clip keep their own layer just above it, so a
+        # zooming or stale clip raster can never resize them.
+        from .attached_image import stripped,placements
+        for z,track in () if whole else enumerate(tracks):
+            holder=active.get(track)
+            if holder is None or holder.role in ('title','graphic') or unavailable(p.media_by_id(holder.media_id),holder):continue
+            for n,(effect,(x,y,w,h),alpha) in enumerate(placements(p,holder,at,evaluated_items.get(holder.id))):
+                factor=frame.width()/p.settings.width;key=f'attached:{track}:{n}'
+                self._place(key,self._file_texture(effect['image']),QRectF(x*factor,y*factor,w*factor,h*factor),alpha=alpha,z=z+.5).setParentItem(self.item('canvas'));shown.add(key)
         for z,track,item,transition,pair_parent in entries:
             key='track:'+track
             if whole:
                 jobs.append((key,whole_items,list(transitions),list(captions),z,False));shown.add(key);continue
             if transition:
                 pair=[p.item_by_id(v) for v in (transition.left_item_id,transition.right_item_id) if v]
-                jobs.append((key,[i for i in pair if i],[transition],[],z,True));shown.add(key);continue
+                jobs.append((key,[stripped(i) for i in pair if i],[transition],[],z,True));shown.add(key);continue
             if item is None:continue
             if item.id in legacy_ids or item.id in motion_ids:continue
             if not shader_supported(item):
-                jobs.append((key,[item],[],[],z,True));shown.add(key);continue
+                jobs.append((key,[stripped(item)],[],[],z,True));shown.add(key);continue
             original=item;item=evaluated_items[item.id]
             if pair_parent:
                 item=copy.copy(item);item.start=at-min(max(0,at-original.start),max(0,original.duration-1/p.settings.fps))
@@ -426,7 +440,8 @@ class GpuPreview(Surface):
         c=self.canvas
         c.text_rects={k:r.translated(frame.topLeft()) for k,r in self.bounds.items()}
         transport=getattr(c.window(),'transport',None)
-        if transport and transport.playing and not c.transform_controls_visible and not self.notice:
+        safe_zone=getattr(c,'safe_zone','')
+        if transport and transport.playing and not c.transform_controls_visible and not self.notice and not safe_zone:
             # Animated layer geometry must not repaint/upload an invisible
             # full-viewer controls image on every video frame.
             self.overlay.setVisible(False)
@@ -448,12 +463,14 @@ class GpuPreview(Surface):
                     if not rect.isEmpty():graphics.append((item,rect))
         key=(self.canvas.size(),frozenset(ids),frozenset(caption_ids),c.selected_item_id,tuple((i.id,repr(i.transform),r) for i,_,r in self.targets if i.id in ids),repr(self.bounds),c.transform_controls_visible,c.drag_mode,getattr(c,'center_guide_active',False),frame,self.notice,
              tabs.currentIndex() if tabs else None,repr(selected.effects) if selected else None,
-             tuple((i.id,repr(i.transform),r) for i,r in graphics),c.drag_handle)
+             tuple((i.id,repr(i.transform),r) for i,r in graphics),c.drag_handle,
+             safe_zone,(c.project.settings.width,c.project.settings.height) if safe_zone else None)
         if key==getattr(self,'_control_key',None):return
         self._control_key=key
         image=QImage(max(1,c.width()),max(1,c.height()),QImage.Format_ARGB32_Premultiplied);image.fill(Qt.transparent)
         painter=QPainter(image);painter.setRenderHint(QPainter.Antialiasing)
         try:
+            c._draw_safe_zone(painter,frame)
             if c.transform_controls_visible:
                 for item,_,target in self.targets:
                     if item.id in ids:c._draw_transform_box(painter,item,target)

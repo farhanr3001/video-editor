@@ -150,6 +150,8 @@ def export_issues(project):
         if media and media.compound:issues.extend(export_issues(Project.from_dict(media.compound)))
         elif item.source_mismatch:issues.append(label(media,item))
         elif not media or not media.path or not Path(media.path).is_file():issues.append(label(media))
+    from .attached_image import missing as missing_pictures
+    issues.extend('Attached image '+Path(path).name+' is missing' for path in missing_pictures(project))
     return sorted(set(issues))
 
 def offline_icon(audio=False):

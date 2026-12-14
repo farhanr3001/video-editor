@@ -15,7 +15,7 @@ def run(args,log,cwd,timeout=600):
     output=win32file.CreateFile(str(log),win32con.GENERIC_WRITE,win32con.FILE_SHARE_READ,security,win32con.CREATE_ALWAYS,0,None)
     null=win32file.CreateFile('NUL',win32con.GENERIC_READ,win32con.FILE_SHARE_READ|win32con.FILE_SHARE_WRITE,security,win32con.OPEN_EXISTING,0,None)
     info=win32process.STARTUPINFO();info.lpDesktop='Winsta0\\'+name;info.dwFlags=win32con.STARTF_USESTDHANDLES;info.hStdInput=null;info.hStdOutput=output;info.hStdError=output
-    env=dict(os.environ,KINETIC_DIAGNOSTIC_PRIVATE_DESKTOP='1')
+    env=dict(os.environ,KINETIC_DIAGNOSTIC_PRIVATE_DESKTOP='1',KINETIC_CUT_SILENT='1')
     try:
         process,thread,pid,tid=win32process.CreateProcess(str(Path(args[0]).resolve()),subprocess.list2cmdline([str(a) for a in args]),None,None,True,win32con.CREATE_NO_WINDOW,env,str(cwd),info);thread.Close()
         try:

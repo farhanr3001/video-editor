@@ -10,6 +10,7 @@ from .audio_output import QAudioOutput
 from .media_source import set_media_source
 from PySide6.QtMultimediaWidgets import QVideoWidget
 from .controls import SafeSlider as QSlider
+from .qt_threads import settle_notify
 
 GALLERY_CARD = QSize(98,82)
 GALLERY_ART = QSize(88,52)
@@ -151,7 +152,7 @@ class SourcePreview(QDialog):
         if media.kind=='image':
             self.image=QPixmap(media.path); self.display=QLabel(); self.display.setAlignment(Qt.AlignCenter); layout.addWidget(self.display,1)
         else:
-            self.player=QMediaPlayer(self); self.output=QAudioOutput(self); self.player.setAudioOutput(self.output)
+            self.player=settle_notify(QMediaPlayer(self)); self.output=QAudioOutput(self); self.player.setAudioOutput(self.output)
             if media.kind=='audio':
                 label=QLabel('♪\n'+media.name); label.setAlignment(Qt.AlignCenter); layout.addWidget(label,1)
             else:

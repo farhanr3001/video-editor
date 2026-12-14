@@ -38,6 +38,11 @@ def load(media, settings):
         for row in data['segments']:
             if not (isinstance(row['text'], str) and math.isfinite(row['start'])
                     and math.isfinite(row['end']) and 0 <= row['start'] < row['end']): return None
+        # Saved before names were corrected; the file itself is left as it is.
+        from .caption_names import fix_text, fix_words
+        for row in data['segments']:
+            row['text'] = fix_text(row['text'])
+            if isinstance(row.get('words'), list): fix_words(row['words'])
         return data
     except (OSError, ValueError, KeyError, TypeError): return None
 

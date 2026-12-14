@@ -69,11 +69,11 @@ class RemotePreview(Surface):
     def invalidate_caches(self):
         self._cache_epoch+=1;self.schedule()
 
-    def cpu_media(self,media_id):
+    def cpu_media(self,media_id,project=None):
         # Same full-document compatibility decision as the in-process engine,
         # recomputed only after a document edit, never per playback frame.
         from .gpu_preview import GpuPreview
-        return GpuPreview.cpu_media(self,media_id)
+        return GpuPreview.cpu_media(self,media_id,project)
 
     @property
     def targets(self):
@@ -104,13 +104,16 @@ class RemotePreview(Surface):
         c=self.canvas;p=c.project;window=c.window();transport=getattr(window,'transport',None)
         self.geometry(c.rect())
         if p is None or transport is None:return
+        # Compounds are drawn from their own clips whenever that looks the same.
+        compounds=getattr(window,'compounds',None);live=()
+        if compounds is not None:p,live=compounds.scene(p)
         at=transport.position;nearby,transitions,captions=p.runtime_index.playback(at)
         items=list(nearby);ids={i.id for i in items}
         for transition in transitions:
             for identifier in (transition.left_item_id,transition.right_item_id):
                 item=p.item_by_id(identifier)
                 if item and identifier not in ids:items.append(item);ids.add(identifier)
-        signature=(id(p),p.__dict__.get('_edit_revision',0),tuple(i.id for i in items),tuple(t.id for t in transitions),tuple(cap.id for cap in captions))
+        signature=(id(p),getattr(compounds,'generation',0),p.__dict__.get('_edit_revision',0),tuple(i.id for i in items),tuple(t.id for t in transitions),tuple(cap.id for cap in captions))
         if signature!=self._signature:
             template=copy.copy(p);template.timeline=items;template.transitions=list(transitions);template.captions=list(captions)
             template.other_timelines=[]
@@ -118,18 +121,18 @@ class RemotePreview(Surface):
             self._document=template.to_dict();self._document['path']='';self._signature=signature
             self.bounds={};c.text_rects={};self.cpu_ready={};self.sources={}
         # Ensure a CPU eligibility map exists even on an empty timeline.
-        self.cpu_media('');tabs=getattr(getattr(window,'inspector',None),'tabs',None)
+        self.cpu_media('',p);tabs=getattr(getattr(window,'inspector',None),'tabs',None)
         selected=getattr(window,'timeline',None);toggle=getattr(window,'inspector_toggle',None)
         self._sequence+=1
         payload=dict(signature=signature,document=self._document,duration=p.duration,sequence=self._sequence,at=at,cache_epoch=self._cache_epoch,
             proxies=dict(getattr(window,'proxies',{})),cpu_media=tuple(getattr(self,'_cpu_media',())),
             size=(max(1,c.width()),max(1,c.height())),zoom=c.view_zoom,pan=(c.view_pan.x(),c.view_pan.y()),
             canvas={name:getattr(c,name,None) for name in ('selected_item_id','selected_caption_id','transform_controls_visible',
-                'drag_mode','drag_handle','drag_text','drag_origin','center_guide_active','read_only')},
+                'drag_mode','drag_handle','drag_text','drag_origin','center_guide_active','read_only','safe_zone')},
             drag_item=getattr(getattr(c,'drag_item',None),'id',''),selected=tuple(getattr(selected,'selected_ids',())),
             captions=tuple(getattr(selected,'selected_caption_ids',())),inspector=(tabs.currentIndex(),tabs.tabText(tabs.currentIndex())) if tabs else (0,'Video'),
-            inspector_open=toggle.isChecked() if toggle else True,background=getattr(c,'_viewer_bg','#191a1d'),
-            clock=(transport.origin,transport.started,transport.rate,transport.playing,transport.scrubbing),force=self._force)
+            live_compounds=tuple(live),inspector_open=toggle.isChecked() if toggle else True,background=getattr(c,'_viewer_bg','#191a1d'),
+            clock=(transport.origin,transport.started,transport.rate,transport.playing and not getattr(transport,'_sound_wait',None),transport.scrubbing),force=self._force)
         self._force=False;self.peer.submit(payload)
 
     def collect(self):
@@ -140,7 +143,7 @@ class RemotePreview(Surface):
             self.gpu_frames=self._diagnostics.get('gpu_source_frames',0);self.cpu_frames=self._diagnostics.get('cpu_source_frames',0)
             if status.get('signature')==self._signature:
                 self.bounds=status['bounds'];self.sources=status['sources'];self.cpu_ready=status['cpu_frames']
-                self.canvas.text_rects={key:rect.translated(self.canvas.composition_rect().topLeft()) for key,rect in self.bounds.items()}
+                self.canvas.text_rects={key:rect.translated(self.canvas.composition_rect().topLeft()) for key,rect in self.bounds.items() if '~' not in key[1]}
             if self.frames!=self._last_frame:self._last_frame=self.frames;self.view.frameSwapped.emit()
         if self.peer.error:self._diagnostics['renderer_error']=self.peer.error
         if self.peer.error and not self.peer.active and not self.closed and not self.suspended and self._restarts<2:

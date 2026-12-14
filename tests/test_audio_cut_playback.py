@@ -162,6 +162,55 @@ class AudioCutPlaybackTests(unittest.TestCase):
         self.assertEqual(player.seeks, seeks)
         self.assertEqual(player.playbackState(), QMediaPlayer.PlayingState)
 
+    def test_untouched_audio_split_keeps_one_playing_source(self):
+        self.right.start = self.right.in_point = .9
+        self.project.touch()
+        self.at(.85)
+        first = self.players[0][1]
+        seeks = list(first.seeks)
+        for position in (.89, .905, .94, 1.05):
+            first.ms = round(position*1000)
+            self.at(position)
+        self.assertEqual(len(self.players), 1)
+        self.assertEqual(first.seeks, seeks)
+        self.assertEqual(first.playbackState(), QMediaPlayer.PlayingState)
+
+    def test_deleting_middle_of_continuous_run_restores_separate_trim_gates(self):
+        self.right.start = self.right.in_point = .9
+        self.project.touch()
+        self.at(.85)
+        first = self.players[0][1]
+        self.right.start = self.right.in_point = 1.04
+        self.project.touch()
+        self.at(1.05)
+        active = [d for k,d in self.transport.decoders.items() if k not in self.transport.warm_keys]
+        self.assertIsNot(active[0][0], first)
+        self.assertEqual(active[0][0].position(),1050)
+
+    def test_warmed_different_file_does_not_flush_for_one_frame_of_jitter(self):
+        self.project.settings.fps=30
+        self.at(.85)
+        key,player,output=next(row for row in self.players if row[0] in self.transport.warm_keys)
+        seeks=list(player.seeks)
+        self.at(1.065)  # 25 ms after its start, within one normal video tick.
+        self.assertEqual(player.seeks,seeks)
+        self.assertEqual(player.playbackState(),QMediaPlayer.PlayingState)
+
+    def test_delayed_warmed_handoff_still_seeks_to_current_audio(self):
+        self.at(.85)
+        key,player,output=next(row for row in self.players if row[0] in self.transport.warm_keys)
+        self.at(1.17)
+        self.assertEqual(player.position(),1170)
+
+    def test_boundary_timer_is_only_active_during_normal_playback(self):
+        self.transport.play()
+        self.transport.tick()
+        self.assertTrue(self.transport._audio_boundary_timer.isActive())
+        self.transport.pause()
+        self.assertFalse(self.transport._audio_boundary_timer.isActive())
+        self.transport.scrub(.5)
+        self.assertFalse(self.transport._audio_boundary_timer.isActive())
+
     def test_trim_of_same_item_replaces_its_audio_interval(self):
         self.at(1.05, playing=False)
         first = self.players[0]

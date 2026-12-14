@@ -9,6 +9,7 @@ from PySide6.QtMultimedia import QMediaPlayer, QVideoFrame
 from .audio_output import QAudioOutput
 from PySide6.QtWidgets import QPushButton, QScrollArea, QSplitter, QLineEdit, QWidget, QVBoxLayout, QHBoxLayout, QFormLayout, QLabel, QMenu
 from .tracking_dialog import LegacyTrackingDialog
+from .qt_threads import settle_notify
 
 
 class TrackingWorkspace(LegacyTrackingDialog):
@@ -58,7 +59,7 @@ class TrackingWorkspace(LegacyTrackingDialog):
             self.video.setProperty('pixelHeight',max(2,round(media.height*texture_scale)))
             self.sink = self.video.property('sink')
             self.sink.videoFrameChanged.connect(self.frame_arrived)
-            self.player = QMediaPlayer(self)
+            self.player = settle_notify(QMediaPlayer(self))
             self.audio = QAudioOutput(self)
             self.audio.setMuted(True)
             self.audio.setVolume(getattr(window.transport,'monitor_gain',1.))

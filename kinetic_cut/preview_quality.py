@@ -94,6 +94,9 @@ class PreviewQuality(QComboBox):
         if identity!=self._document_identity:
             self._document_identity=identity;self._timeline_seen.clear()
         placed={i.media_id for i in w.project.timeline if i.track in w.project.video_tracks}
+        # A compound is shown through its own clips, so their sources are in use too.
+        for media in w.project.media:
+            if media.compound and media.id in placed:placed=placed|{i.get('media_id') for i in media.compound.get('timeline',[])}
         self._timeline_seen.update(placed)
         self._timeline_seen.update(i.get('media_id') for row in w.project.other_timelines for i in row['data'].get('timeline',[]))
         used=placed | (self.extra_ids-self._timeline_seen)

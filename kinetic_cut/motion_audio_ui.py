@@ -12,6 +12,7 @@ from .controls import SafeDoubleSpinBox
 from .media_source import set_media_source
 from .motion_audio import at,validate
 from .model import uid
+from .qt_threads import settle_notify
 
 
 def inspect_sound(path,settings,cancel):
@@ -56,7 +57,7 @@ class CuePlayback:
             identifier=cue['id']; needed.add(identifier)
             desired=round((cue['in_point']+position-stamp)*1000)
             if identifier not in self.players:
-                player=QMediaPlayer(self.parent); output=QAudioOutput(self.parent); player.setAudioOutput(output)
+                player=settle_notify(QMediaPlayer(self.parent)); output=QAudioOutput(self.parent); player.setAudioOutput(output)
                 player.setProperty('cue_target',desired)
                 def loaded(state,p=player):
                     if state==QMediaPlayer.LoadedMedia and p.property('cue_active'):

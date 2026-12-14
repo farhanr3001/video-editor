@@ -244,6 +244,12 @@ def evaluate_single_effect(effect: dict[str, Any], local_time: float, clip_durat
     if not effect.get("enabled", True):
         return VisualFXTransform()
 
+    # Set only on the temporary copies of clips inside a retimed compound.
+    rate = float(effect.get("_rate", 1.0))
+    if rate != 1.0:
+        local_time *= rate
+        clip_duration *= rate
+
     timing_mode = effect.get("timing_mode", "clip_start")
     raw_duration = float(effect.get("duration", 1.0))
     duration = clip_duration if timing_mode == "entire_clip" else max(0.01, raw_duration)

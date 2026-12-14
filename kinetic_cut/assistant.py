@@ -27,6 +27,12 @@ def connection_settings():
     return dict(token=secrets.token_urlsafe(32),port=48765)
 
 
+def port_reserved(error):
+    """True for WSAEACCES: Windows holds the port in an excluded range; nothing is listening."""
+    import errno
+    return getattr(error,'winerror',None)==10013 or getattr(error,'errno',None)==errno.EACCES
+
+
 def codex_snippet(url,token):
     return ('[mcp_servers.kinetic_cut]\nurl = '+json.dumps(url)+'\n'
             'http_headers = { Authorization = '+json.dumps('Bearer '+token)+' }\n'
@@ -179,14 +185,35 @@ class AssistantConnection(QObject):
         button.setAccessibleDescription(self.status_text())
     def start(self):
         if self.server:return
+        saved=int(self.config.get('port',48765)); moved=False
         try:
-            self.server=MCPServer(self.dispatch,TOOLS,self.config['token'],int(self.config.get('port',48765)))
+            try:self.server=MCPServer(self.dispatch,TOOLS,self.config['token'],saved)
+            except OSError as error:
+                # Windows (Hyper-V/WSL networking) reserves blocks of ports from 49152 up and
+                # refuses them with WSAEACCES. Nothing is listening there, so move to a free
+                # port instead of failing. A port in use by another program is NOT moved:
+                # that may be a second Kinetic Cut, and the owner must see it.
+                if not port_reserved(error):raise
+                self.server=self.fallback_server(saved); moved=True
             self.config['port']=self.server.port
             connection_file().write_text(json.dumps(self.config,indent=2),encoding='utf-8')
-            self.error=''; self.note('Local MCP connection enabled. Waiting for an assistant.')
+            self.error=''
+            if moved:self.note(f'Windows has reserved port {saved}, so the connection moved to port {self.server.port}. '
+                               'Claude Desktop, Claude Code and Antigravity follow automatically. '
+                               'An assistant set up with the address itself (Codex) must be connected again.')
+            self.note('Local MCP connection enabled. Waiting for an assistant.')
         except OSError as error:
             if self.server:self.server.close(); self.server=None
-            self.error='Could not start MCP. Another Kinetic Cut instance may be using the port. '+str(error); self.note(self.error)
+            reason=('Windows has reserved its port and no other port could be opened. '
+                    if port_reserved(error) else 'Another program, possibly a second Kinetic Cut, is using its port. ')
+            self.error='Could not start MCP. '+reason+str(error); self.note(self.error)
+    def fallback_server(self,saved):
+        last=None
+        for port in [*range(48765,48775),0]:
+            if port==saved:continue
+            try:return MCPServer(self.dispatch,TOOLS,self.config['token'],port)
+            except OSError as error:last=error
+        raise last
     def stop(self):
         with self.lock:
             for request in self.pending:

@@ -1,5 +1,5 @@
-"""Opt-in CPU separation runtime. Never imports torch into the editor process."""
-import hashlib,json,os,shutil,subprocess,tempfile,time,urllib.request,zipfile
+"""Opt-in separation model, run on the graphics card. Never imports torch into the editor process."""
+import hashlib,json,logging,os,shutil,subprocess,tempfile,time,urllib.request,zipfile
 from pathlib import Path
 from .process import popen,run
 
@@ -107,19 +107,69 @@ def install(progress,cancel,root=None):
     progress((100,"Vocal Only is ready")); return root
 
 
-def process_audio(root,source,in_point,source_duration,output,ffmpeg,progress,cancel):
+def graphics_runtime():
+    """The AI Enhance runtime's CUDA engine, when the user has installed it."""
+    from . import enhance_component
+    root=enhance_component.component_root()
+    try:
+        if enhance_component.ready(root) and json.loads((root/"ready.json").read_text()).get("acceleration")=="CUDA":return root
+    except (OSError,ValueError,AttributeError):pass
+    return None
+
+
+def _separate(root,sources,vocals,directory,progress,cancel):
+    """Always on the graphics card: the owner does not want this work on the processor."""
     from .icons import resource_path
+    graphics=graphics_runtime()
+    if not graphics:raise RuntimeError("Vocal Only runs on an NVIDIA graphics card and needs the AI Enhance component with CUDA.")
+    env=os.environ.copy(); env.update(OMP_NUM_THREADS="1",MKL_NUM_THREADS="1",PYTHONNOUSERSITE="1",PYTHONIOENCODING="utf-8")
+    listing=directory/"sources.txt"; listing.write_text("\n".join(map(str,sources)),encoding="utf-8")
+    try:
+        monitored([str(graphics/"python.exe"),str(resource_path("assets","vocal_worker.py")),str(Path(root)/"models"),str(vocals),str(Path(root)/"Lib"/"site-packages"),str(listing)],
+            directory/"separate.log",progress,cancel,"Loading vocal model on the graphics card",8,env=env,timeout=7200)
+    except RuntimeError as error:
+        if "out of memory" in str(error).lower():raise RuntimeError("The graphics card ran out of memory. Close other programs that use it, then try again.") from error
+        raise
+
+
+def process_ranges(root,source,ranges,output,ffmpeg,progress,cancel):
+    """Separate (start, seconds) ranges of one file into a single output, joined in order."""
     with tempfile.TemporaryDirectory(prefix="kinetic-vocals-") as directory:
-        directory=Path(directory); wave=directory/"source.wav"; vocals=directory/"vocals.wav"
-        monitored([ffmpeg,"-hide_banner","-loglevel","error","-y","-ss",str(in_point),"-t",str(source_duration),"-i",source,"-vn","-ac","2","-ar","44100",str(wave)],directory/"extract.log",progress,cancel,"Extracting selected clip audio",1)
-        env=os.environ.copy(); env.update(OMP_NUM_THREADS="2",MKL_NUM_THREADS="2",PYTHONNOUSERSITE="1")
-        helper=resource_path("assets","vocal_worker.py")
-        monitored([str(Path(root)/"python.exe"),str(helper),str(Path(root)/"models"),str(wave),str(vocals)],directory/"separate.log",progress,cancel,"Loading vocal model and separating audio",8,env=env,timeout=7200)
+        directory=Path(directory); waves=[]; vocals=directory/"vocals.wav"
+        for n,(start,seconds) in enumerate(ranges):
+            waves.append(directory/f"source-{n}.wav")
+            # Exact sample counts keep every later range in its place.
+            samples=round(seconds*44100); exact=["-af",f"aresample=44100,apad=whole_len={samples},atrim=end_sample={samples}"] if len(ranges)>1 else []
+            monitored([ffmpeg,"-hide_banner","-loglevel","error","-y","-ss",str(start),"-t",str(seconds),"-i",source,"-vn",*exact,"-ac","2","-ar","44100",str(waves[-1])],directory/"extract.log",progress,cancel,"Extracting clip audio",1+6*n/len(ranges))
+        _separate(root,waves,vocals,directory,progress,cancel)
         # Write beside the chosen output and atomically publish only on success.
-        with tempfile.NamedTemporaryFile(prefix=".kinetic-vocals-",suffix=".mp3",dir=Path(output).parent,delete=False) as file:partial=Path(file.name)
+        suffix=Path(output).suffix.lower()
+        codec=["-codec:a","flac","-sample_fmt","s32","-bits_per_raw_sample","24"] if suffix==".flac" else ["-codec:a","libmp3lame","-b:a","320k"]
+        with tempfile.NamedTemporaryFile(prefix=".kinetic-vocals-",suffix=suffix,dir=Path(output).parent,delete=False) as file:partial=Path(file.name)
         try:
-            monitored([ffmpeg,"-hide_banner","-loglevel","error","-y","-i",str(vocals),"-codec:a","libmp3lame","-b:a","320k",str(partial)],directory/"encode.log",progress,cancel,"Saving vocal-only MP3",97)
+            monitored([ffmpeg,"-hide_banner","-loglevel","error","-y","-i",str(vocals),*codec,str(partial)],directory/"encode.log",progress,cancel,"Saving vocal-only audio",97)
             check_cancel(cancel); os.replace(partial,output)
         finally:
             if partial.exists():partial.unlink()
     return output
+
+
+def process_audio(root,source,in_point,source_duration,output,ffmpeg,progress,cancel):
+    return process_ranges(root,source,[(in_point,source_duration)],output,ffmpeg,progress,cancel)
+
+
+def plan_ranges(pieces,length,handle=1.):
+    """Pieces are (id, in_point, source seconds). Returns the source ranges to separate
+    and each piece's in-point inside the joined output. Overlapping pieces share one
+    range, and each range keeps a short handle so a clip edge can still be trimmed out."""
+    ranges=[]
+    for _,start,seconds in sorted(pieces,key=lambda row:row[1]):
+        low=max(0.,start-handle); high=start+seconds+handle
+        if length:high=max(start+seconds,min(high,length))
+        if ranges and low<=ranges[-1][1]:ranges[-1][1]=max(ranges[-1][1],high)
+        else:ranges.append([low,high])
+    counts=[round((high-low)*44100) for low,high in ranges]; offsets={}
+    for identifier,start,_ in pieces:
+        n=next(n for n,(low,high) in enumerate(ranges) if low<=start<=high)
+        offsets[identifier]=sum(counts[:n])/44100+start-ranges[n][0]
+    return [(low,count/44100) for (low,_),count in zip(ranges,counts)],offsets

@@ -39,11 +39,11 @@ from .exporter import PRESETS, estimate, export
 from .media import IMAGE_EXTENSIONS, AUDIO_EXTENSIONS, VIDEO_EXTENSIONS, generate_proxy, probe, waveform
 from .model import Caption, CaptionStyle, Crop, Project, TimelineItem, Transform, make_vertical_group, uid
 from .icons import lucide_icon
-from .silence import detect
 from .theme import STYLESHEET
 from .editing import edit_only
 from .effects_library import remember_use
 from .widgets import CropDialog, MediaList, PreviewCanvas, TimelineWidget, extract_frame
+from .qt_threads import settle_notify
 
 
 class WorkerSignals(QObject):
@@ -239,7 +239,7 @@ class MainWindow(QMainWindow):
         from .icons import resource_path
         self.setWindowIcon(QIcon(str(resource_path("assets","kinetic-cut.svg"))))
         progress(53,"Initializing preview playback")
-        self.player=QMediaPlayer(self); self.audio=QAudioOutput(self); self.video_sink=QVideoSink(self); self.player.setAudioOutput(self.audio); self.player.setVideoSink(self.video_sink); self.audio.setVolume(.75)
+        self.player=settle_notify(QMediaPlayer(self)); self.audio=QAudioOutput(self); self.video_sink=settle_notify(QVideoSink(self)); self.player.setAudioOutput(self.audio); self.player.setVideoSink(self.video_sink); self.audio.setVolume(.75)
         self.video_sink.videoFrameChanged.connect(self.source_video_frame,Qt.QueuedConnection)
         self.player.positionChanged.connect(self.player_position); self.player.playbackStateChanged.connect(self.play_state)
         progress(64,"Building timeline, inspector and effects")
@@ -329,7 +329,7 @@ class MainWindow(QMainWindow):
         act_export = QAction("Export", self); act_export.triggered.connect(self.open_export); act_export.setShortcut(QKeySequence(self.settings.get("shortcuts", {}).get("export", "Ctrl+E"))); self.addAction(act_export); self.shortcut_actions["export"]=act_export
 
         # Edit and Workflow menus
-        entries=[(edit_menu,"Undo",self.undo,"Ctrl+Z","undo"),(edit_menu,"Redo",self.redo,"Ctrl+Shift+Z","redo"),(edit_menu,"Select All",self.select_all,"Ctrl+A",None),(edit_menu,"Split Clip",self.split_selected,"Ctrl+B","cut"),(edit_menu,"Delete gaps",self.delete_gaps,"",None),(edit_menu,"Lift",lambda:self.delete_selected(False),"Backspace","delete"),(edit_menu,"Ripple Delete",lambda:self.delete_selected(True),"Delete","ripple_delete"),(workflow,"Apply vertical layout",self.apply_vertical,"V","vertical_layout"),(workflow,"Remove Silence (linked audio)",self.remove_silence,"Shift+S","remove_silence"),(workflow,"Generate captions",self.generate_captions,"G","captions"),(workflow,"Generate TTS Dialogue…",self.generate_tts_dialogue,"","tts_dialogue"),(workflow,"AI Voiceover (Text to Speech)…",self.open_tts_dialog,"Alt+T",None),(workflow,"Instant cut package",self.instant_package,"Ctrl+Shift+I","instant_package"),(workflow,"Save layout template…",self.save_template,"",None),(workflow,"Apply layout template…",self.apply_template,"",None),(workflow,"UI Themes…",self.open_ui_themes_dialog,"",None),(workflow,"Settings…",self.open_settings,"Ctrl+,",None)]
+        entries=[(edit_menu,"Undo",self.undo,"Ctrl+Z","undo"),(edit_menu,"Redo",self.redo,"Ctrl+Shift+Z","redo"),(edit_menu,"Select All",self.select_all,"Ctrl+A",None),(edit_menu,"Select Everything After Playhead",self.select_after_playhead,"Ctrl+Shift+A",None),(edit_menu,"Insert Space at Playhead…",self.insert_space,"",None),(edit_menu,"Split Clip",self.split_selected,"Ctrl+B","cut"),(edit_menu,"Delete gaps",self.delete_gaps,"",None),(edit_menu,"Lift",lambda:self.delete_selected(False),"Backspace","delete"),(edit_menu,"Ripple Delete",lambda:self.delete_selected(True),"Delete","ripple_delete"),(workflow,"Apply vertical layout",self.apply_vertical,"V","vertical_layout"),(workflow,"Remove Silence (linked audio)",self.remove_silence,"Shift+S","remove_silence"),(workflow,"Generate captions",self.generate_captions,"G","captions"),(workflow,"Generate TTS Dialogue…",self.generate_tts_dialogue,"","tts_dialogue"),(workflow,"AI Voiceover (Text to Speech)…",self.open_tts_dialog,"Alt+T",None),(workflow,"Instant cut package",self.instant_package,"Ctrl+Shift+I","instant_package"),(workflow,"Save layout template…",self.save_template,"",None),(workflow,"Apply layout template…",self.apply_template,"",None),(workflow,"UI Themes…",self.open_ui_themes_dialog,"",None),(workflow,"Settings…",self.open_settings,"Ctrl+,",None)]
         for menu,text,callback,shortcut,logical in entries:
             action=QAction(text,self); action.triggered.connect(callback)
             if shortcut:action.setShortcut(QKeySequence(self.settings.get("shortcuts",{}).get(logical,shortcut) if logical else shortcut))
@@ -382,7 +382,9 @@ class MainWindow(QMainWindow):
         self.timeline.waveform_pending.clear(); self.timeline.waveform_failures.clear()
         self.refresh_project_settings()
         self.refresh_inspector()
-        if not self._restoring:self._history=[copy.deepcopy(project)]; self._history_index=0
+        if not self._restoring:
+            self._history=[copy.deepcopy(project)]; self._history_index=0
+            self._clips_before_edit=((project.created_at,project.active_timeline_id),{i.id for i in project.timeline})
         from .enhance_storage import observe as observe_enhancement_cache
         observe_enhancement_cache(self)
         self.request_timeline_previews()
@@ -401,6 +403,17 @@ class MainWindow(QMainWindow):
             if media is None:continue
             if media_id in audio_ids:self.request_waveform(media)
             if media.kind in ('image','video'):self.media_panel._request_thumbnail(media)
+
+    def request_missing_waveforms(self):
+        """Any edit can put a new source on an audio layer, such as a vocal-only
+        replacement. Ask once for each one that has no waveform yet."""
+        timeline=self.timeline; audio_tracks=set(self.project.audio_tracks); known=set()
+        for item in self.project.timeline:
+            if item.track not in audio_tracks or item.media_id in known:continue
+            known.add(item.media_id)
+            if item.media_id in timeline.waveforms or item.media_id in timeline.waveform_pending or item.media_id in timeline.waveform_failures:continue
+            media=self.project.media_by_id(item.media_id)
+            if media:self.request_waveform(media)
 
     def request_waveform(self,media):
         from .missing_media import is_missing
@@ -457,7 +470,8 @@ class MainWindow(QMainWindow):
         worker.signals.result.connect(ready); worker.signals.error.connect(failed); worker.signals.finished.connect(finished); self.start_worker(worker)
 
     def _history_key(self,project):
-        payload=project.to_dict(); payload.pop("modified_at",None); payload.pop("playhead",None); payload.pop('render_history',None)
+        from .project_timelines import digest
+        payload=project.to_dict(parked=False); payload['other_timelines']=[digest(row) for row in project.other_timelines]; payload.pop("modified_at",None); payload.pop("playhead",None); payload.pop('render_history',None)
         for media in payload.get('media',[]):
             for derived in ('thumbnail','video_codec','stream_durations'):media.pop(derived,None)    # filled in by background probing; not an edit
         return json.dumps(payload,sort_keys=True,default=str)
@@ -507,7 +521,7 @@ class MainWindow(QMainWindow):
             timeline_name=self.project.timeline_name
             old_media=self.project.media if self.project else []
             render_history=self.project.render_history
-            self.project=self.timeline_sessions.restore(self._history[index],self.project) if self.project.other_timelines else copy.deepcopy(self._history[index])
+            self.project=self.timeline_sessions.restore(self._history[index],self.project) if self.project.other_timelines else self._history[index].active_snapshot()
             self.project.playhead=position; self.project.render_history=copy.deepcopy(render_history)
             self.project.ensure_track_model(); self.preview.set_project(self.project); self.timeline.set_project(self.project); self.project_label.setText(Path(self.project.path).stem if self.project.path else self.project.name); self.caption_panel.refresh()
             if self.project.media!=old_media:
@@ -1340,6 +1354,7 @@ class MainWindow(QMainWindow):
     def select_item(self,item_id:str):
         record_action('selection.clip',throttle=.1,item_id=item_id)
         item=self.project.item_by_id(item_id)
+        if item and self.project.is_hidden(item.track):item_id=""; item=None  # Reached through the viewer.
         if item_id:
             if item_id not in self.timeline.selected_ids:
                 self.timeline.selected_caption=""; self.timeline.selected_caption_ids=set(); self.timeline.selected_ids={item_id}
@@ -1383,6 +1398,7 @@ class MainWindow(QMainWindow):
         record_action('selection.caption',throttle=.1,caption_id=caption_id)
         if hasattr(self,'keyframe_button'):self.keyframe_button.setEnabled(False)
         self.timeline.selected_transition_id=""
+        if caption_id and self.project.is_hidden('subtitle_1'):caption_id=""
         if not caption_id:
             self.timeline.selected_caption=""; self.timeline.selected_caption_ids=set(); self.timeline.selected_ids=set(); self.timeline.selected_id=""; self.preview.select_caption("")
             if self.timeline.drag_mode!='marquee':self.inspector.select("")
@@ -1538,10 +1554,48 @@ class MainWindow(QMainWindow):
 
     def select_all(self):
         if not self.project:return
-        all_ids={i.id for i in self.project.timeline}
+        all_ids={i.id for i in self.project.timeline if not self.project.is_hidden(i.track)}
         self.timeline.select_ids(all_ids,primary=self.timeline.selected_id or (next(iter(all_ids)) if all_ids else ""))
 
+    def select_after_playhead(self):
+        """Every clip and caption that starts at or after the playhead, hidden and locked layers aside."""
+        p=self.project
+        if not p:return
+        at=p.playhead-.5/p.settings.fps; free=lambda track:not p.track_states.get(track,{}).get('locked')
+        items=sorted((i for i in p.timeline if i.start>=at and free(i.track)),key=lambda i:i.start); captions=sorted((c for c in p.captions if c.start>=at and free('subtitle_1')),key=lambda c:c.start)
+        self.timeline.select_ids({i.id for i in items},items[0].id if items else '')
+        self.timeline.select_captions({c.id for c in captions},captions[0].id if captions else '',bool(items))
+        self.statusBar().showMessage(f"Selected {len(items)} clips and {len(captions)} captions after the playhead" if items or captions else 'Nothing starts after the playhead',5000)
+
+    @edit_only
+    def insert_space(self,seconds=None):
+        """Open an empty stretch at the playhead; everything after it moves later."""
+        from .bulk_edits import insert_space
+        if not isinstance(seconds,(int,float)) or isinstance(seconds,bool):
+            seconds,ok=QInputDialog.getDouble(self,'Insert space','Seconds to insert at the playhead',1.,.05,3600.,2)
+            if not ok:return
+        self.flush_text_edit(); stage=copy.deepcopy(self.project)
+        try:result=insert_space(stage,self.project.playhead,seconds)
+        except ValueError as error:QMessageBox.information(self,'Insert space',str(error)); return
+        self.project.timeline=stage.timeline; self.project.captions=stage.captions; self.project.transitions=stage.transitions
+        self.model_changed(); locked=result['locked_tracks_not_moved']
+        self.statusBar().showMessage(f"Inserted {seconds:g} s at the playhead"+(f" · {len(locked)} locked or hidden layer(s) stayed in place" if locked else ''),6000)
+
+    @edit_only
+    def close_track_gaps(self,track):
+        from .bulk_edits import close_gaps
+        stage=copy.deepcopy(self.project)
+        try:result=close_gaps(stage,track)
+        except ValueError as error:QMessageBox.information(self,'Close gaps',str(error)); return
+        if result['gaps_closed']:
+            self.project.timeline=stage.timeline; self.project.captions=stage.captions; self.project.transitions=stage.transitions; self.model_changed()
+        self.statusBar().showMessage(f"Closed {result['gaps_closed']} gap(s) on this layer, {result['seconds_removed']:.2f} s" if result['gaps_closed'] else 'This layer has no gaps between clips',6000)
+
     def apply_effect_to(self,name,item_id):
+        if name=='Attach Image':
+            # One clip only: a linked drop must not put a logo on every layer.
+            from .attached_image_ui import apply
+            self.timeline.select_ids({item_id},item_id); apply(self,item_id); return
         if item_id in self.timeline.selected_ids and len(self.timeline.selected_ids)>1:
             self.apply_effect(name)
         else:
@@ -1776,7 +1830,7 @@ class MainWindow(QMainWindow):
         focus=QApplication.focusWidget()
         if not from_timeline and isinstance(focus,(QLineEdit,QPlainTextEdit,QTextEdit)):
             getattr(focus,command)(); return
-        ids=self.timeline.expanded(self.timeline.selected_ids); captions=set(self.timeline.selected_caption_ids)
+        ids=self.timeline.expanded(self.timeline.selected_ids); captions=self.timeline.selected_caption_ids|self.timeline.linked_captions(ids)
         try:
             if command=="paste":
                 ids,captions=clipboard.paste(self.project,clipboard.get(),self.project.playhead)
@@ -1830,6 +1884,7 @@ class MainWindow(QMainWindow):
             return
         if command=='compound_retry':self.compounds.retry(); return
         if command=='compound_create':self.compounds.new(); return
+        if command=='compound_decompose':self.compounds.decompose(payload); return
         if command=='compound_open':self.compounds.open(payload); return
         if command=='keyframes':self.open_keyframes(payload); return
         if command=="paste_attributes":self.paste_attributes(); return
@@ -1844,6 +1899,7 @@ class MainWindow(QMainWindow):
         if command=="add_audio":
             track=self.project.add_track("audio"); self.timeline.selected_track=track; self.model_changed(); return
         track=str(payload or "")
+        if command=="close_track_gaps":self.close_track_gaps(track); return
         if command=="duplicate_track":self.timeline.selected_track=self.project.duplicate_track(track)
         elif command=="move_track_up":self.project.move_track(track,1 if track in self.project.video_tracks else -1)
         elif command=="move_track_down":self.project.move_track(track,-1 if track in self.project.video_tracks else 1)
@@ -1879,6 +1935,9 @@ class MainWindow(QMainWindow):
         from .speed_presets import NAMES as SPEED_NAMES, apply as apply_speed
         if name in SPEED_NAMES:apply_speed(self,name);return
         from .effects import TITLES, GRAPHICS, ADJUSTABLE, compatible, preset_owner
+        if name=='Attach Image':
+            from .attached_image_ui import apply
+            apply(self);return
         if name=='AI Enhance':
             from .enhance_ui import apply
             apply(self);return
@@ -2016,6 +2075,7 @@ class MainWindow(QMainWindow):
             return
         ids=timeline.expanded(timeline.selected_ids or ({timeline.selected_id} if timeline.selected_id else set()))
         captions=timeline.selected_caption_ids or ({timeline.selected_caption} if timeline.selected_caption else set())
+        captions=captions|timeline.linked_captions(ids)
         if not ids and not captions:return
         timeline.cancel_drag(); self.project.delete(ids,ripple,caption_ids=captions)
         timeline.select_ids(set()); self.preview.select_caption(""); self.model_changed()
@@ -2216,6 +2276,8 @@ class MainWindow(QMainWindow):
                 caption.style=copy.deepcopy(style)
             self.project.captions.extend(captions)
             self.project.overwrite_captions({c.id for c in captions})
+            from .caption_links import link
+            spoken={i.id for i in targets}; link(self.project,[c for c in self.project.captions if c.id in {x.id for x in captions}],[i for i in self.project.timeline if i.id in spoken])
             self.caption_panel.refresh()
             self.model_changed()
             if captions:
@@ -2344,11 +2406,18 @@ class MainWindow(QMainWindow):
         else:
             self.inspector.select(self.timeline.selected_id or self.inspector.item_id)
 
+    def follow_captions(self):
+        from .caption_links import follow
+        identity=(self.project.created_at,self.project.active_timeline_id)
+        seen=getattr(self,'_clips_before_edit',None)
+        follow(self.project,seen[1] if seen and seen[0]==identity else None,self.timeline.linked_selection)
+        self._clips_before_edit=(identity,{i.id for i in self.project.timeline})
+
     def model_changed(self):
         record_action('edit.change',throttle=.15,position=self.project.playhead,selected=self.timeline.selected_id)
         self.project.touch(); self.preview.update()
         if getattr(self,'_property_scrubbing',False):self.timeline._range(); self.timeline.viewport().update(); return
-        self.project.ensure_track_model(); self.timeline.set_project(self.project)
+        self.project.ensure_track_model(); self.follow_captions(); self.request_missing_waveforms(); self.timeline.set_project(self.project)
         if self.caption_panel.isVisible():self.caption_panel.refresh()
         self.refresh_inspector(); self.time_label.setText(timecode(self.project.playhead,self.project.settings.fps)); self.commit_history()
         if hasattr(self,"transport"):self.transport.sync()

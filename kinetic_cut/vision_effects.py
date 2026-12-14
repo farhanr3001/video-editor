@@ -259,6 +259,8 @@ def prepare_export(project,ffmpeg,progress,cancel,cached_only=False):
         inputs=['-loop','1'] if media.kind=='image' else ['-ss',str(item.in_point)]
         decode_width,decode_height=(media.width,media.height) if follow else (width,height)
         crop_filter='null' if follow or crop==Crop() else _crop_filter(item)
+        from .matte import packed,unpack_filter
+        if packed(media.path):crop_filter=unpack_filter()+','+crop_filter
         command=[ffmpeg,'-v','error']+inputs+['-i',media.path,'-t',str(item.source_duration),'-vf',crop_filter+f',scale={decode_width}:{decode_height},fps={fps:.6f}','-an','-pix_fmt','rgba','-f','rawvideo','pipe:1']
         with tempfile.TemporaryDirectory(prefix='vision-render-',dir=target.parent) as directory:
             pending=Path(directory)/'effect.mkv'
