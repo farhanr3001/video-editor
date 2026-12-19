@@ -934,9 +934,14 @@ class DeliveryPage:
         self.audio=QCheckBox("Export audio"); self.audio.setChecked(True); form.addRow("",self.audio)
         self.estimate=QLabel(); self.estimate.setWordWrap(True); self.estimate.setMinimumWidth(0); form.addRow("Estimate",self.estimate); self.settings_scroll=FixedFormScroll(body); root.addWidget(self.settings_scroll,1)
         self.add=QPushButton("Add to Render Queue"); self.add.clicked.connect(self.add_job); root.addWidget(self.add)
-        self.queue=QWidget(); qr=QVBoxLayout(self.queue); qr.addWidget(QLabel("Render Queue",objectName="panelTitle")); self.list=QListWidget(); self.list.setVerticalScrollMode(QAbstractItemView.ScrollPerPixel); qr.addWidget(self.list,1)
+        self.queue=QWidget(); qr=QVBoxLayout(self.queue); queue_head=QHBoxLayout(); queue_head.addWidget(QLabel("Render Queue",objectName="panelTitle")); queue_head.addStretch(1)
+        self.clear_list=QPushButton("Clear List"); self.clear_list.setProperty("iconName","trash-2"); self.clear_list.setIcon(lucide_icon("trash-2",None,14)); self.clear_list.setAccessibleName("Clear render queue list")
+        self.clear_list.setToolTip("Remove every queued, finished, failed and cancelled item from this list. A clip that is rendering right now keeps going. Rendered files stay on disk.")
+        self.clear_list.clicked.connect(self.clear_queue); queue_head.addWidget(self.clear_list); qr.addLayout(queue_head); self.list=QListWidget(); self.list.setVerticalScrollMode(QAbstractItemView.ScrollPerPixel); qr.addWidget(self.list,1)
         self.progress=QProgressBar(); self.status=QLabel("No jobs queued"); qr.addWidget(self.status); qr.addWidget(self.progress)
         self.render=QPushButton("Render All"); self.render.clicked.connect(self.render_all); qr.addWidget(self.render)
+        self.render_post=QPushButton("Render && Post to socials"); self.render_post.setAccessibleName("Render and Post to socials"); self.render_post.setProperty("iconName","cloud-upload"); self.render_post.setIcon(lucide_icon("cloud-upload",None,16))
+        self.render_post.setToolTip("Render the queued clips, save them as usual, then open the post window to publish or schedule them on your linked socials. Add a clip to the queue first."); self.render_post.clicked.connect(self.render_and_post); qr.addWidget(self.render_post)
         self.cancel_render=QPushButton("Cancel Render"); self.cancel_render.clicked.connect(self.cancel_current); self.cancel_render.setEnabled(False); qr.addWidget(self.cancel_render)
         self.remove=QPushButton("Remove Selected Job"); self.remove.clicked.connect(self.remove_job); qr.addWidget(self.remove)
         self.list.currentRowChanged.connect(self.update_controls); self.list.itemDoubleClicked.connect(self.job_details)
@@ -1018,9 +1023,10 @@ class DeliveryPage:
         self.fps.clear(); self.fps.addItems([str(v) for v in sorted({24,25,30,50,60,90,120,144,240,settings.fps},reverse=True)]); self.fps.setCurrentText(str(settings.fps))
         self.resolution.blockSignals(False); self.fps.blockSignals(False); self.refresh_estimate()
 
-    def output_project(self):
-        project=self.window.project.active_snapshot(); size=self.resolution.currentData()
-        if self.window.project.other_timelines or self.window.project.timeline_name!='Timeline 1':project.name=self.window.project.timeline_name
+    def output_project(self,source=None):
+        source=source or self.window.project
+        project=source.active_snapshot(); size=self.resolution.currentData()
+        if source.other_timelines or source.timeline_name!='Timeline 1':project.name=source.timeline_name
         if size:
             factor=size[0]/project.settings.width
             if factor!=1:
@@ -1058,6 +1064,8 @@ class DeliveryPage:
         self.jobs.append(self.bind_job(dict(project=p,timeline_id=p.active_timeline_id,timeline_name=p.timeline_name,output=str(output),preset=self.preset(),hardware=self.hardware.currentText(),burn=self.burn.isChecked(),audio=self.audio.isChecked(),state="Queued",elapsed=0.))); self.refresh()
     def refresh(self):
         selected=self.list.currentRow(); self.list.clear()
+        queue=getattr(self,'post_queue',None)
+        if queue is not None and queue.isVisible():queue.refresh()
         for index,job in enumerate(self.jobs):
             colors={"Queued":"#bcc9d9","Rendering":"#8dbbe6","Complete":"#8bc6a7","Failed":"#ec998b"}
             color=colors.get(job["state"],"#bcc9d9")
@@ -1076,6 +1084,8 @@ class DeliveryPage:
         index=self.list.currentRow(); selected=self.jobs[index] if 0<=index<len(self.jobs) else None
         self.remove.setEnabled(bool(selected and selected["state"]!="Rendering"))
         self.render.setEnabled(not self.running and any(j["state"]=="Queued" for j in self.jobs))
+        self.render_post.setEnabled(not self.running and any(j["state"]=="Queued" for j in self.jobs))
+        if hasattr(self,'clear_list'):self.clear_list.setEnabled(any(j["state"]!="Rendering" for j in self.jobs))
         self.render.setText("Render All")
 
     def job_details(self,*_):
@@ -1089,6 +1099,14 @@ class DeliveryPage:
     def remove_job(self):
         index=self.list.currentRow()
         if 0<=index<len(self.jobs) and self.jobs[index]["state"]!="Rendering":self.remove_completed_record(self.jobs[index]); self.jobs.pop(index); self.refresh()
+    def clear_queue(self):
+        """Clear List: everything except a clip that is rendering right now. Rendered files stay on disk."""
+        removable=[j for j in self.jobs if j['state']!='Rendering']
+        if not removable:return
+        if QMessageBox.question(self.window,'Clear render queue',f"Remove {len(removable)} item{'s' if len(removable)!=1 else ''} from the render queue?"
+                                "\n\nQueued clips will not render. Files that already rendered stay on disk.")!=QMessageBox.Yes:return
+        for job in removable:self.remove_completed_record(job)
+        self.jobs=[j for j in self.jobs if j['state']=='Rendering']; self.refresh()
     def remove_specific_job(self,job):
         index=next((n for n,value in enumerate(self.jobs) if value is job),None)
         if index is not None and job['state']!='Rendering':self.remove_completed_record(job); self.jobs.pop(index); self.refresh()
@@ -1098,7 +1116,59 @@ class DeliveryPage:
         self.list.setCurrentItem(item); job=self.jobs[self.list.row(item)]; menu=QMenu(self.list)
         action=menu.addAction('Open file location',lambda:self.open_job_location(job)); action.setEnabled(job['state']=='Complete')
         action=menu.addAction('Remove from queue',lambda:self.remove_specific_job(job)); action.setEnabled(job['state']!='Rendering')
+        action=menu.addAction('Post to socials…',lambda:self.post_job(job)); action.setEnabled(job['state']=='Complete')
+        done=[j for j in self.jobs if j['state']=='Complete']
+        action=menu.addAction('Post rendered clips one by one…',lambda:self.open_post_queue(done)); action.setEnabled(len(done)>1)
         menu.addAction('Details…',self.job_details); menu.popup(self.list.viewport().mapToGlobal(point)); self._queue_menu=menu
+    def timeline_project(self,identifier):
+        """Render snapshot of any timeline in this project, without opening it."""
+        source=self.window.project
+        if identifier!=source.active_timeline_id:
+            from . import project_timelines
+            source=copy.deepcopy(source);project_timelines.switch(source,identifier)
+        return self.output_project(source)
+    def queue_timelines(self,identifiers):
+        """Timelines window: queue each timeline as its own job, named after it. Nothing renders until Render All."""
+        self.window.flush_text_edit()
+        here=lambda value:os.path.normcase(os.path.abspath(value))
+        sources={here(m.path) for m in self.window.project.media if m.path}
+        taken={here(j['output']) for j in self.jobs if j['state'] in {'Queued','Rendering'}}
+        folder=Path(self.location.text());added=[];empty=[]
+        for identifier in identifiers:
+            p=self.timeline_project(identifier)
+            if not p.timeline:empty.append(p.timeline_name);continue
+            base=re.sub(r'[<>:"/\\|?*]','_',p.timeline_name).strip(' .') or 'Timeline';output=folder/(base+'.mp4');number=2
+            while here(output) in taken or here(output) in sources or output.exists():
+                output=folder/f'{base} ({number}).mp4';number+=1
+            taken.add(here(output))
+            self.jobs.append(self.bind_job(dict(project=p,timeline_id=p.active_timeline_id,timeline_name=p.timeline_name,output=str(output),preset=self.preset(),hardware=self.hardware.currentText(),burn=self.burn.isChecked() and any(c.text.strip() for c in p.captions),audio=self.audio.isChecked(),state="Queued",elapsed=0.)))
+            added.append(p.timeline_name)
+        self.refresh();return added,empty
+    def render_and_post(self):
+        """Render & Post to socials: render and save as usual, then post. One file opens the post window;
+        several open the Post Queue, where each rendered clip is posted on its own as it finishes."""
+        if self.running or not any(j['state']=='Queued' for j in self.jobs):return
+        queued=[job for job in self.jobs if job['state']=='Queued']
+        for job in queued:job['post_after']=True
+        if len(queued)>1 and hasattr(self.window,'socials'):self.open_post_queue(queued)
+        self.render_all()
+    def open_post_queue(self,jobs=None):
+        from .social_ui import PostQueueDialog
+        dialog=getattr(self,'post_queue',None)
+        if dialog is None or not dialog.isVisible():
+            dialog=self.post_queue=PostQueueDialog(self.window.socials,self)
+        if jobs:dialog.add_jobs(jobs)
+        dialog.show();dialog.raise_();dialog.activateWindow();return dialog
+    def post_rendered(self):
+        finished=[job for job in self.jobs if job.pop('post_after',False) and job['state']=='Complete']
+        queue=getattr(self,'post_queue',None)
+        if queue is not None and queue.isVisible():queue.refresh();return
+        if len(finished)>1:self.open_post_queue(finished)
+        elif finished:self.post_job(finished[0])
+    def post_job(self,job):
+        if job['state']!='Complete' or not hasattr(self.window,'socials'):return
+        from .social_ui import video_info
+        self.window.socials.open_publish(job['output'],video_info(job['output'],job.get('project')))
     def open_job_location(self,job):
         if job['state']!='Complete':return
         folder=Path(job['output']).resolve().parent
@@ -1116,7 +1186,7 @@ class DeliveryPage:
         self.running=True; self.run_jobs=[]; self.render.setEnabled(False); self.next_job()
     def next_job(self):
         job=next((j for j in self.jobs if j["state"]=="Queued"),None)
-        if not job:self.running=False; self.clock.stop(); self.refresh(); self.taskbar_finished(); self.show_notices(); return
+        if not job:self.running=False; self.clock.stop(); self.refresh(); self.taskbar_finished(); self.show_notices(); self.post_rendered(); return
         self.bind_job(job)
         from .ui import Worker
         import threading
@@ -1265,8 +1335,12 @@ def build_workspace(w):
     w.show_layers_button.setToolTip("Bring every hidden layer back to the timeline"); w.show_layers_button.hide(); bar.addWidget(w.show_layers_button)
     w.review_badge=QLabel("REVIEW ONLY · Scrub or play to preview"); w.review_badge.setObjectName("reviewBadge"); w.review_badge.hide(); bar.addWidget(w.review_badge); bar.addStretch(1)
     from .timeline_sessions import TimelineCombo
-    w.timeline_selector=TimelineCombo(w,create=True);bar.addWidget(w.timeline_selector);bar.addStretch(1)
-    w.timeline_edit_tools.append(w.timeline_selector)
+    w.timeline_selector=TimelineCombo(w,create=True);bar.addWidget(w.timeline_selector)
+    from .timeline_manager import open_manager
+    w.timeline_manager_button=tool_button("pop-out",lambda:open_manager(w),"Open the Timelines window: every timeline in this project, to reorder, rename, delete or queue for rendering")
+    w.timeline_manager_button.setObjectName('timelineManagerButton');w.timeline_manager_button.setAccessibleName('Timelines window')
+    bar.addWidget(w.timeline_manager_button);bar.addStretch(1)
+    w.timeline_edit_tools+=[w.timeline_selector,w.timeline_manager_button]
     from .widgets import slider_to_zoom,zoom_to_slider
     w.timeline_zoom=SafeSlider(Qt.Horizontal); w.timeline_zoom.setRange(0,1000); w.timeline_zoom.setValue(zoom_to_slider(45)); w.timeline_zoom.setFixedWidth(110)
     bar.addWidget(tool_button("zoom-out",lambda:w.timeline_zoom.setValue(w.timeline_zoom.value()-40),"Timeline zoom out")); bar.addWidget(w.timeline_zoom); bar.addWidget(tool_button("zoom-in",lambda:w.timeline_zoom.setValue(w.timeline_zoom.value()+40),"Timeline zoom in"))

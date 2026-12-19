@@ -40,12 +40,39 @@ def elapsed_text(job):
     seconds=int(elapsed(job)); hours,seconds=divmod(seconds,3600); minutes,seconds=divmod(seconds,60)
     return 'Time elapsed: '+(f'{hours}h ' if hours else '')+(f'{minutes}m ' if minutes or hours else '')+f'{seconds}s'
 
+# Render queue states: colour token, icon and pill text. Complete green, Failed red, Queued amber, Rendering blue.
+JOB_STATES={'Complete':('success','check','Complete'),'Failed':('danger','badge-alert','Failed'),
+             'Queued':('warning','timer','Queued'),'Rendering':('info','refresh-cw','Rendering'),
+             'Cancelled':('text_sub','download','Cancelled')}
+JOB_CARD_STYLE="""
+QWidget#renderJobCard { background:@TONE_soft; border:1px solid @TONE_line; border-left:3px solid @TONE_ink; border-radius:8px; }
+QWidget#renderJobCard QLabel { background:transparent; border:none; }
+QLabel#renderJobState { background:@TONE_soft; color:@TONE_ink; border:1px solid @TONE_line; border-radius:8px; padding:1px 8px; font-size:10px; font-weight:700; }
+"""
+
+
+def job_card_style(state):
+    tone=JOB_STATES.get(state,JOB_STATES['Queued'])[0]
+    if tone=='text_sub':return JOB_CARD_STYLE.replace('@TONE_soft','@bg_input').replace('@TONE_line','@border_subtle').replace('@TONE_ink','@text_sub')
+    ink=tone
+    return JOB_CARD_STYLE.replace('@TONE_ink','@'+ink).replace('@TONE_soft','@'+tone+'_soft').replace('@TONE_line','@'+tone+'_line')
+
+
 class RenderJobCard(QWidget):
     def __init__(self,job,number,remove):
-        super().__init__(); self.job=job; root=QHBoxLayout(self); root.setContentsMargins(10,8,6,8)
-        icon=QLabel(); icon.setPixmap(lucide_icon('download','#85afc3').pixmap(20,20)); root.addWidget(icon)
+        super().__init__(); self.job=job; state=job['state']
+        tone,glyph,text=JOB_STATES.get(state,('warning','timer',state))
+        self.setObjectName('renderJobCard'); self.setProperty('state',state); self.setAttribute(Qt.WA_StyledBackground,True)
+        set_ui_style(self,job_card_style(state))
+        root=QHBoxLayout(self); root.setContentsMargins(10,8,6,8)
+        ink='@'+tone
+        icon=QLabel(); icon.setPixmap(lucide_icon(glyph,ink).pixmap(20,20)); icon.setToolTip(text); root.addWidget(icon,0,Qt.AlignTop)
         column=QVBoxLayout(); column.setSpacing(2); root.addLayout(column,1)
-        for value in (f'Job {number} · {job["state"]}',job['project'].name,job['output']):
+        head=QHBoxLayout(); head.setSpacing(8)
+        title=QLabel(f'Job {number}'); title.setTextFormat(Qt.PlainText); head.addWidget(title)
+        self.state_label=QLabel(text.upper()); self.state_label.setObjectName('renderJobState'); self.state_label.setAccessibleName('Render state: '+text)
+        head.addWidget(self.state_label); head.addStretch(1); column.addLayout(head)
+        for value in (job['project'].name,job['output']):
             label=QLabel(value); label.setTextFormat(Qt.PlainText); label.setSizePolicy(QSizePolicy.Ignored,QSizePolicy.Preferred); label.setToolTip(value); column.addWidget(label)
         self.timer=QLabel(elapsed_text(job)); set_ui_style(self.timer, 'color:@text_main'); column.addWidget(self.timer)
         self.remove_button=QToolButton(self); self.remove_button.setText('×'); self.remove_button.setAccessibleName('Remove queued render'); self.remove_button.setToolTip('Remove this queued job'); self.remove_button.setFixedSize(22,22)

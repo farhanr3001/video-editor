@@ -98,8 +98,8 @@ class WorkflowTests(unittest.TestCase):
         self.assertEqual([m.id for m in w.project.media],["one","two"])
         with tempfile.TemporaryDirectory() as directory:
             panel=w.media_panel; panel.power=PowerBins(Path(directory)/"bins.json"); panel.power.add_folder("Master/Test"); panel.power.add(w.project.media[0],"Master/Test"); panel.folder="Master/Test"; panel.refresh(); panel.grid.item(0).setSelected(True);
-            with patch("kinetic_cut.pool_removal.QMessageBox.warning",return_value=QMessageBox.Ok):panel.remove_selected()
-            self.assertFalse(panel.power.data["media"]); self.assertEqual(len(w.project.timeline),0); self.assertEqual(len(w.project.media),2)
+            with patch("kinetic_cut.pool_removal.QMessageBox.warning") as asked:panel.remove_selected()
+            asked.assert_not_called(); self.assertFalse(panel.power.data["media"]); self.assertEqual(len(w.project.timeline),1); self.assertEqual(len(w.project.media),2)
     def test_attribute_dialog_defaults_off_and_master_selects_compatible_fields(self):
         dialog=attributes.PasteAttributesDialog("Source","Target","video"); self.assertFalse(dialog.selected()); self.assertFalse(dialog.buttons.button(QDialogButtonBox.Apply).isEnabled())
         dialog.master.click(); self.assertEqual(dialog.selected(),{key for _,key in attributes.VIDEO}); dialog.master.click(); self.assertFalse(dialog.selected()); dialog.close()

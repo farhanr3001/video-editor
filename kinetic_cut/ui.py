@@ -276,6 +276,9 @@ class MainWindow(QMainWindow):
         self.assistant_button.setObjectName('assistantConnectionButton')
         self.header_actions_layout.insertWidget(0,self.assistant_button)
         self.assistant_connection.changed.connect(self.assistant_connection.refresh_button)
+        from .social_ui import SocialController
+        self.socials=SocialController(self)
+        self.header_actions_layout.insertWidget(0,self.socials.button)
         self.assistant_connection.refresh_button()
         from .recovery_store import has_crashed
         crashed_previous=has_crashed()
@@ -920,6 +923,8 @@ class MainWindow(QMainWindow):
 
         from .workspace import refresh_workspace_theme
         refresh_workspace_theme(self, palette)
+        if hasattr(self, "socials"):
+            self.socials.refresh_theme()
 
 
     def load_project_path(self,path):

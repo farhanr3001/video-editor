@@ -24,7 +24,7 @@ def set_ui_style(widget, template):
     p = palette()
     if '@arrow_' in template:
         from .icons import resource_path
-        p = dict(p)
+        p = dict(p, arrow_check=resource_path('assets', 'icons', 'check.svg').as_posix())  # black, for accent fills
         for key, filename in (('arrow_up', 'spin-up'), ('arrow_down', 'spin-down'), ('arrow_combo', 'dropdown-chevron')):
             p[key] = resource_path('assets', 'icons', filename + ('-dark' if p['is_light'] else '') + '.svg').as_posix()
     widget.setStyleSheet(re.sub(r'@([a-z_]+)', lambda m: p[m[1]], template))

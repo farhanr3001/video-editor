@@ -77,7 +77,7 @@ def run(output):
         browser = window.effects_panel
         check('Only Media and Effects primary tabs', list(window.left_panels.buttons) == ['Media','Effects'])
         check('Commands share library header', all(b.parentWidget() is window.left_panels.header for b in window.edit_actions))
-        check('Inspector follows assistant in menu header', window.header_actions_layout.itemAt(0).widget() is window.assistant_button and window.header_actions_layout.itemAt(1).widget() is window.inspector_toggle)
+        check('Socials Linking, assistant then Inspector in menu header', window.header_actions_layout.itemAt(0).widget() is window.socials.button and window.header_actions_layout.itemAt(1).widget() is window.assistant_button and window.header_actions_layout.itemAt(2).widget() is window.inspector_toggle)
         check('No separate top toolbar', window.center_split.mapTo(window.centralWidget(),QPoint()).y()==0)
         check('Native light tab bases disabled', not window.media_panel.source_tabs.drawBase() and not window.inspector.tabs.tabBar().drawBase())
         class ResizeEvents(QObject):

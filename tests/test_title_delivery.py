@@ -92,3 +92,17 @@ class TitleDeliveryTests(unittest.TestCase):
         with patch('kinetic_cut.process.shutil.which',return_value=r'C:\ProgramData\chocolatey\bin\ffmpeg.exe'),patch('kinetic_cut.process.Path.is_file',return_value=True):
             self.assertIn('lib\\ffmpeg\\tools',resolve_tool('ffmpeg'))
         self.assertEqual(resolve_tool('custom-encoder.exe'),'custom-encoder.exe'); resolve_tool.cache_clear()
+
+    def test_render_queue_cards_show_each_state_in_its_own_colour(self):
+        from kinetic_cut.render_queue import RenderJobCard,job_card_style
+        from kinetic_cut.theme_widgets import apply_application_theme,palette
+        app=QApplication.instance() or QApplication([])
+        self.assertIn('@success',job_card_style('Complete'));self.assertIn('@danger',job_card_style('Failed'))
+        self.assertIn('@warning',job_card_style('Queued'));self.assertIn('@info',job_card_style('Rendering'))
+        for theme in ('default','final_cut_obsidian','ableton_gray'):
+            apply_application_theme(theme);colours=palette()
+            self.assertEqual(len({colours[k] for k in ('success','danger','warning','info')}),4,theme)
+            for state,word in (('Complete','COMPLETE'),('Failed','FAILED'),('Queued','QUEUED'),('Rendering','RENDERING')):
+                card=RenderJobCard(dict(state=state,project=Project(name='Timeline 9'),output='out.mp4',elapsed=0.),12,lambda _:None)
+                self.assertEqual(card.state_label.text(),word);self.assertEqual(card.property('state'),state);card.deleteLater()
+        apply_application_theme('default')

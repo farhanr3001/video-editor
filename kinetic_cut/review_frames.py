@@ -28,6 +28,42 @@ def decode(media,target,cancel):
         return QImage(array.data,array.shape[1],array.shape[0],array.strides[0],QImage.Format_RGBA8888).copy()
 
 
+def decode_on_card(media,at,ffmpeg):
+    """One full source frame through ffmpeg, decoded on the graphics card where it can."""
+    from .matte import packed,unpack_filter
+    from .process import run
+    for moment in (max(0.,at),max(0.,at-.2)):  # the last instant of a source may have no later frame
+        result=run([ffmpeg,'-hide_banner','-loglevel','error','-hwaccel','auto','-ss',f'{moment:.6f}','-i',str(media.path),'-frames:v','1','-an',
+                    *(['-vf',unpack_filter()] if packed(media.path) else []),'-c:v','png','-compression_level','1','-f','image2pipe','pipe:1'],
+                   check=False,capture_output=True,timeout=20)
+        image=QImage.fromData(result.stdout) if result.returncode==0 and result.stdout else QImage()
+        if not image.isNull():return image
+    return None
+
+
+def still(project,stamp,size,ffmpeg='ffmpeg'):
+    """(finished picture of one instant, complete). Same compositor as preview and export; a missing source shows its saved thumbnail."""
+    from .preview_compositor import SceneContext,render
+    project.playhead=stamp; frames={}; active={}; complete=True
+    partners={i for t in project.transitions if t.contains_time(stamp) for i in (t.left_item_id,t.right_item_id) if i}
+    for item in project.timeline:
+        if item.track not in project.video_tracks or item.muted or not project.track_states.get(item.track,{}).get('visible',True):continue
+        if not item.start<=stamp<item.start+item.duration and item.id not in partners:continue
+        media=project.media_by_id(item.media_id)
+        if item.role in ('title','graphic') or not media or media.kind!='video':continue
+        source=item.source_time(max(item.start,min(item.start+item.duration-1/project.settings.fps,stamp)))
+        key=(media.id,round(source,7))
+        if key not in frames:
+            image=decode_on_card(media,source,ffmpeg) if Path(media.path).is_file() else None
+            if image is None:
+                complete=False; image=QImage(media.thumbnail) if media.thumbnail else QImage()
+                if image.isNull():continue
+            frames[key]=image
+        active[item.id]=key
+    image,_,notice=render(SceneContext(project,frames,active,{},False,1),QRectF(0,0,*size),size,1)
+    return image,complete and not notice
+
+
 def audio_sample(project,settings,stamp,cancel):
     import numpy as np
     from .motion_audio import expanded

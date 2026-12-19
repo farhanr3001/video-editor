@@ -24,19 +24,25 @@ class PoolRemovalTests(unittest.TestCase):
         self.assertEqual(self.w.project.media,[]);self.assertEqual(self.w.project.timeline,[]);self.assertEqual(self.w._history_index,history+1)
         self.assertTrue(all(__import__('pathlib').Path(m.path).exists() for m in self.media))
         self.w.undo();self.assertEqual(len(self.w.project.timeline),1);self.assertEqual(len(self.w.project.media),2)
-    def test_power_bin_path_alias_cancel_confirm_and_other_folder_preserved(self):
-        self.w.project.media[0].id='alias';self.w.project.timeline[0].media_id='alias';self.panel.power.add(self.media[0],'Master/B');self.select_all()
-        before=copy.deepcopy(self.panel.power.data)
-        with patch('kinetic_cut.pool_removal.QMessageBox.warning',return_value=QMessageBox.Cancel):self.panel.remove_selected()
-        self.assertEqual(self.panel.power.data,before);self.assertEqual(len(self.w.project.timeline),1)
-        with patch('kinetic_cut.pool_removal.QMessageBox.warning',return_value=QMessageBox.Ok):self.panel.remove_selected()
-        self.assertEqual(self.w.project.timeline,[]);self.assertEqual(len(self.w.project.media),2)
+    def test_power_bin_removal_never_touches_the_project_or_timelines(self):
+        # Owner, 18 Dec 2026: Power Bin items are freely removable; timeline clips keep their own Media Pool item.
+        self.w.project.media[0].id='alias';self.w.project.timeline[0].media_id='alias';self.panel.power.add(self.media[0],'Master/B')
+        self.w.project.track_states['video_1']={'locked':True}
+        from kinetic_cut.model import Project
+        from kinetic_cut.project_timelines import capture
+        other=Project(media=copy.deepcopy(self.media),timeline=[TimelineItem('o','0','video_1',0,5)],active_timeline_id='other',timeline_name='Other',timeline_number=2)
+        self.w.project.other_timelines=[capture(other)]  # the same media is also used in another timeline
+        self.select_all();project=self.w.project.to_dict();history=self.w._history_index
+        with patch('kinetic_cut.pool_removal.QMessageBox.information') as info,patch('kinetic_cut.pool_removal.QMessageBox.warning') as confirm:
+            self.assertTrue(self.panel.remove_selected() is not False)
+        info.assert_not_called();confirm.assert_not_called()
+        self.assertEqual(self.w.project.to_dict(),project);self.assertEqual(self.w._history_index,history)
         self.assertFalse(any(e['folder']=='Master/A' for e in self.panel.power.data['media']))
         self.assertTrue(any(e['folder']=='Master/B' for e in self.panel.power.data['media']))
     def test_locked_track_refuses_atomic_removal(self):
-        self.w.project.track_states['video_1']={'locked':True};self.select_all();before=copy.deepcopy(self.panel.power.data)
+        self.panel.folder='project';self.w.project.track_states['video_1']={'locked':True};self.select_all();before=copy.deepcopy(self.panel.power.data);media=len(self.w.project.media)
         with patch('kinetic_cut.pool_removal.QMessageBox.information') as info,patch('kinetic_cut.pool_removal.QMessageBox.warning') as confirm:self.panel.remove_selected()
-        info.assert_called_once();confirm.assert_not_called();self.assertEqual(self.panel.power.data,before);self.assertEqual(len(self.w.project.timeline),1)
+        info.assert_called_once();confirm.assert_not_called();self.assertEqual(self.panel.power.data,before);self.assertEqual(len(self.w.project.timeline),1);self.assertEqual(len(self.w.project.media),media)
     def test_nested_folder_disclosure_click_collapses_without_reorganizing(self):
         from PySide6.QtTest import QTest
         from PySide6.QtCore import QPoint

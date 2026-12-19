@@ -131,3 +131,86 @@ def decode_states(raw):
 
 def inactive_media_ids(project):
     return {item.get('media_id') for row in project.other_timelines for item in row['data'].get('timeline',[])}
+
+
+def _replace_row(project,identifier,**changes):
+    """Parked rows are shared between project copies: replace one, never edit it."""
+    rows=[]
+    for row in project.other_timelines:
+        if row['id']==identifier:
+            row=Parked(id=row['id'],name=changes.get('name',row['name']),number=changes.get('number',row['number']),data=row['data'])
+        rows.append(row)
+    project.other_timelines=sorted(rows,key=lambda r:r['number'])
+
+
+def reorder(project,ordered_ids):
+    """Number the timelines 1..n in the given order (the Timelines window list order)."""
+    known=[row['id'] for row in choices(project)]
+    if sorted(ordered_ids)!=sorted(known):raise ValueError('The timeline list changed. Open the Timelines window again.')
+    for number,identifier in enumerate(ordered_ids,1):
+        if identifier==project.active_timeline_id:project.timeline_number=number
+        else:_replace_row(project,identifier,number=number)
+    project.touch()
+
+
+def swap(project,first,second):
+    order=[row['id'] for row in choices(project)]
+    a,b=order.index(first),order.index(second);order[a],order[b]=order[b],order[a]
+    reorder(project,order)
+
+
+def rename(project,identifier,name):
+    name=validated_name(project,name,identifier)
+    if identifier==project.active_timeline_id:project.timeline_name=name
+    elif any(row['id']==identifier for row in project.other_timelines):_replace_row(project,identifier,name=name)
+    else:raise ValueError('This timeline no longer exists.')
+    project.touch();return name
+
+
+def remove(project,identifiers):
+    """Delete closed timelines. The open one must be switched away from first."""
+    identifiers=set(identifiers)
+    if project.active_timeline_id in identifiers:raise ValueError('Switch to another timeline before deleting the open one.')
+    project.other_timelines=[row for row in project.other_timelines if row['id'] not in identifiers]
+    project.touch()
+
+
+def first_frame(project,identifier):
+    """What is on screen when one timeline's picture starts: (project data holding only those layers, time), or None.
+
+    Read without opening the timeline. The second after it is included for a picture that fades in from black."""
+    if identifier==project.active_timeline_id:
+        source={key:getattr(project,key) for key in STATE_FIELDS}
+    else:source=next(r for r in project.other_timelines if r['id']==identifier)['data']
+    read=lambda value,name,default=None:value.get(name,default) if isinstance(value,dict) else getattr(value,name,default)
+    plain=lambda value:asdict(value) if is_dataclass(value) else copy.deepcopy(value)
+    items=source.get('timeline',[]);tracks=source.get('video_tracks') or [];states=source.get('track_states') or {}
+    shown=[i for i in items if read(i,'track') in tracks and not read(i,'muted') and states.get(read(i,'track'),{}).get('visible',True)]
+    if not shown:return None
+    at=max(0.,float(min(read(i,'start',0.) for i in shown)));until=at+1
+    near=[i for i in shown if read(i,'start',0.)<=until and read(i,'start',0.)+read(i,'duration',0.)>at]
+    ids={read(i,'id') for i in near}
+    joins=[t for t in source.get('transitions') or [] if ids&{read(t,'left_item_id'),read(t,'right_item_id')}]
+    ids|={read(t,side) for t in joins for side in ('left_item_id','right_item_id')}
+    data={key:plain(source[key]) for key in STATE_FIELDS if key in source and key not in ('timeline','captions','transitions','playhead','mark_in','mark_out')}
+    data.update(timeline=[plain(i) for i in shown if read(i,'id') in ids],transitions=[plain(t) for t in joins],
+        captions=[plain(c) for c in source.get('captions') or [] if read(c,'start',0.)<=until and read(c,'end',0.)>at])
+    used={i.get('media_id') for i in data['timeline']}
+    data['media']=[plain(m) for m in project.media if m.id in used]
+    return data,at
+
+
+def summary(project,identifier):
+    """Name, length, clip count and frame size of one timeline."""
+    if identifier==project.active_timeline_id:
+        items=[dict(start=i.start,duration=i.duration) for i in project.timeline]
+        name,number=project.timeline_name,project.timeline_number
+        width,height=project.settings.width,project.settings.height
+    else:
+        row=next(r for r in project.other_timelines if r['id']==identifier)
+        items=row['data'].get('timeline',[]);name,number=row['name'],row['number']
+        settings=row['data'].get('settings') or {}
+        width,height=int(settings.get('width',project.settings.width)),int(settings.get('height',project.settings.height))
+    return dict(id=identifier,name=name,number=number,active=identifier==project.active_timeline_id,
+        duration=max((float(i.get('start',0))+float(i.get('duration',0)) for i in items),default=0.),clips=len(items),
+        width=width,height=height)

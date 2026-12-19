@@ -179,6 +179,11 @@ for _p in PALETTES.values():
         tab_icon=_p['icon_color'],
         progress_fill=_p['accent'] if _light else '#205ba4' if _p['id']=='final_cut_obsidian' else '#a64739',
     )
+    # Translucent tints (badges, soft buttons, notices): the colour over whatever panel it sits on.
+    for _name in ('accent', 'success', 'warning', 'danger', 'info'):
+        _hex = _p[_name].lstrip('#'); _rgb = ','.join(str(int(_hex[i:i+2], 16)) for i in (0, 2, 4))
+        _p[_name + '_soft'] = f'rgba({_rgb},{0.22 if _light else 0.15})'
+        _p[_name + '_line'] = f'rgba({_rgb},{0.65 if _light else 0.45})'
 
 THEME_DEFINITIONS = [
     {

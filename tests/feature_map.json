@@ -52,8 +52,8 @@
   "tests": ["test_auto_layout", "test_keyframes", "test_preview_center_guide", "test_preview_handle_feedback", "test_safe_zone", "test_video_presets"]
  },
  "Compounds and timelines": {
-  "app": ["compound_diagnostics", "compound_live", "compound_ui", "compounds", "project_timelines", "timeline_sessions"],
-  "tests": ["test_compound_live", "test_compound_waveforms", "test_compounds_performance", "test_many_timelines", "test_project_timelines", "test_timeline_sessions"]
+  "app": ["compound_diagnostics", "compound_live", "compound_ui", "compounds", "project_timelines", "timeline_manager", "timeline_sessions"],
+  "tests": ["test_compound_live", "test_compound_waveforms", "test_compounds_performance", "test_many_timelines", "test_project_timelines", "test_timeline_manager", "test_timeline_sessions"]
  },
  "Timeline editing": {
   "app": ["bulk_edits", "clipboard", "controls", "editing", "editing_diagnostics", "editing_followup_diagnostics", "gpu_timeline", "gpu_timeline_chrome", "gpu_timeline_controls", "mixed_move", "quick_surface", "range_edit", "ripple_delete", "selection_scroll", "small_controls", "timeline", "timeline_actions", "timeline_bottom", "timeline_diagnostics", "timeline_gestures", "timeline_renderer", "timeline_retime_control", "timeline_sessions", "timeline_style", "timeline_workspace"],
@@ -90,5 +90,9 @@
  "Background jobs, logs and crashes": {
   "app": ["activity_log", "crash_logging", "diagnostics", "dialog_jobs", "editing_diagnostics", "freeze_interaction_diagnostics", "gpu_diagnostics", "interaction_diagnostics", "interaction_trace", "performance_diagnostics", "phone_removal_diagnostics", "pool_diagnostics", "process", "qt_threads", "reliability_diagnostics", "stability_diagnostics"],
   "tests": ["test_activity_log", "test_async_feature_safety", "test_crash_logging", "test_dialog_jobs", "test_interaction_trace", "test_qt_threads", "test_stability_jobs", "test_worker_lifecycle"]
+ },
+ "Socials Linking and posting": {
+  "app": ["emoji_picker", "social_analytics", "social_oauth", "social_publish", "social_stats", "social_store", "social_ui"],
+  "tests": ["test_social_stats", "test_socials", "test_timeline_manager"]
  }
 }

@@ -58,6 +58,8 @@ class TimelineSessions:
             combo.setCurrentIndex(combo.findData(w.project.active_timeline_id));combo.blockSignals(False)
             combo.setEnabled((combo.can_create and w.current_page==0) or (not combo.can_create and bool(w.project.other_timelines)))
             combo.setToolTip(w.project.timeline_name if combo.can_create or w.project.other_timelines else 'Create another timeline in Edit to choose between timelines.')
+        manager=getattr(w,'timeline_manager',None)
+        if manager is not None and manager.isVisible():manager.refresh()
 
     def choose(self,identifier):
         if not identifier:return
