@@ -73,4 +73,5 @@ class AudioOutputTests(TestCase):
                 self.assertTrue(any(isinstance(node, ast.ImportFrom) and node.module == 'audio_output' and any(alias.name == 'QAudioOutput' for alias in node.names) for node in ast.walk(tree)), path.name)
         self.assertIn('transport', consumers)
         self.assertIn('tts_dialogue_dialog', consumers)
-        self.assertEqual(len(consumers), 9)
+        self.assertIn('social_ui', consumers)
+        self.assertEqual(len(consumers), 10)

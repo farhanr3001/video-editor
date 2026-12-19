@@ -827,7 +827,9 @@ class VideoPreview(QFrame):
         if os.environ.get('KINETIC_CUT_SILENT') == '1' or not Path(path).is_file():
             placeholder = label('MP4 Ready', muted=True, size=12); placeholder.setAlignment(Qt.AlignCenter); lay.addWidget(placeholder, 1)
             return
-        from PySide6.QtMultimedia import QAudioOutput, QMediaPlayer
+        from PySide6.QtMultimedia import QMediaPlayer
+        from .audio_output import QAudioOutput
+        from .qt_threads import settle_notify
         from PySide6.QtMultimediaWidgets import QVideoWidget
         from PySide6.QtWidgets import QSlider
         self.video = QVideoWidget(); self.video.setStyleSheet('background:#000;'); self.video.setCursor(Qt.PointingHandCursor)
@@ -839,7 +841,7 @@ class VideoPreview(QFrame):
         self.scrub.setCursor(Qt.PointingHandCursor); row.addWidget(self.scrub, 1)
         self.time = label('0:00 / 0:00', muted=True, size=10); self.time.setFont(QFont('Consolas', 8)); row.addWidget(self.time)
         lay.addWidget(bar)
-        self.player = QMediaPlayer(self); self.audio = QAudioOutput(self); self.player.setAudioOutput(self.audio)
+        self.player = settle_notify(QMediaPlayer(self)); self.audio = QAudioOutput(self); self.player.setAudioOutput(self.audio)
         self.player.setVideoOutput(self.video); self.player.setSource(QUrl.fromLocalFile(path))
         self.player.mediaStatusChanged.connect(self._first_frame)
         self.player.durationChanged.connect(self._duration)
