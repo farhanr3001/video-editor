@@ -1,5 +1,5 @@
 """Nested-timeline navigation and asynchronous, revision-safe compound caches."""
-import copy,threading,time
+import copy,os,threading,time
 from pathlib import Path
 from PySide6.QtCore import QTimer
 from PySide6.QtWidgets import QWidget,QHBoxLayout,QPushButton,QLabel,QInputDialog,QMessageBox
@@ -10,6 +10,7 @@ class CompoundController:
     def __init__(self,w):
         self.w=w; self.stack=[]; self.navigating=False; self.pending=set(); self.failed=set(); self.cancellations={}
         self.decoded={}; self.generation=0; self._scene=None; self._names={}
+        self._seen=set(); self._current={}  # preview file names wanted this session, and now
         # A picture render starts once the editing pauses, so it never competes with it.
         self._waiting=None; self._quiet=QTimer(w); self._quiet.setSingleShot(True); self._quiet.timeout.connect(self._settled)
         w.preview.compound_failures=self.failed
@@ -111,13 +112,24 @@ class CompoundController:
                 # Mixing the sound takes a moment, so it does not wait for the picture.
                 if media.has_audio:jobs.append((media,True,str(audio_path(media))))
                 jobs.append((media,False,target))
-            self.assign(media,target)
+            self.assign(media,target); self._note(media,audio_path(media),target)
         rendered={m.id for m in pictures}
         for media in project.media:
             # Shown through its clips, or only heard: the mixed sound is all it needs.
             if media.compound and media.id in used and media.id not in rendered:
-                media.path=str(audio_path(media)); jobs.append((media,True,media.path))
+                media.path=str(audio_path(media)); self._note(media,media.path); jobs.append((media,True,media.path))
         return strict,[row for row in jobs if (row[0].has_audio or not row[1]) and not Path(row[2]).is_file()]
+    def _note(self,media,*paths):
+        """Remember which previews are current, and mark them as used today."""
+        names={Path(path).name for path in paths}; self._current[media.id]=names
+        for path in paths:
+            if Path(path).name not in self._seen:
+                self._seen.add(Path(path).name)
+                try:os.utime(path)
+                except OSError:pass
+    def superseded(self):
+        """Previews replaced by later edits of the same compound during this session."""
+        return self._seen-set().union(*self._current.values())
     @staticmethod
     def assign(media,target):
         sound=str(audio_path(media)) if media.has_audio else target

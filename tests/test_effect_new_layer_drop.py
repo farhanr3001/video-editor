@@ -44,7 +44,9 @@ class EffectNewLayerDropTests(unittest.TestCase):
                 self.assertTrue(drop.isAccepted());self.assertEqual(t.provisional_track,'')
                 self.assertEqual(len(self.w.project.video_tracks),2);self.assertEqual(len(self.w.project.timeline),2)
                 item=next(i for i in self.w.project.timeline if i.id!='old');id=item.id
-                self.assertEqual(item.track,self.w.project.video_tracks[-1]);self.assertAlmostEqual(item.start,3,delta=.03)
+                self.assertEqual(item.track,self.w.project.video_tracks[-1])
+                # The watermark always covers the whole video, wherever it is dropped.
+                self.assertAlmostEqual(item.start,0 if name=='Roaming Watermark' else 3,delta=.03)
                 self.assertEqual(item.role,'graphic' if name in GRAPHICS else 'title')
                 self.assertEqual(self.w._history_index,before+1)
                 self.w.undo();self.assertEqual(len(self.w.project.video_tracks),1);self.assertIsNone(self.w.project.item_by_id(id))

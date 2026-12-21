@@ -42,35 +42,6 @@ class MotionStreamTests(unittest.TestCase):
     self.assertEqual(dense.process.poll(),0)
    finally:source.close();dense.close()
 
- def test_strict_enhanced_stream_uses_cached_pixels_and_rejects_missing_frames(self):
-  from kinetic_cut import enhance
-  from kinetic_cut.model import MediaItem
-  from kinetic_cut.gpu_export import prepare_recipe
-  from kinetic_cut.exporter import ExportPreset
-  from PySide6.QtGui import QColor
-  import shutil
-  with tempfile.TemporaryDirectory() as directory:
-   folder=Path(directory);path=folder/'source.png';picture=QImage(160,284,QImage.Format_RGB32);picture.fill(QColor('red'));picture.save(str(path))
-   item=TimelineItem('enhanced','m','video_1',0,.2,transform=Transform(.5,.5),effects=[enhance.default_effect()])
-   p=Project(settings=ProjectSettings(width=160,height=284,fps=10),media=[MediaItem('m',str(path),'image','image',1,160,284,10)],timeline=[item])
-   root=enhance.cache_path(p,p.media[0],item,0);(root/'frames').mkdir(parents=True)
-   for n,color in enumerate(('#113355','#7799bb')):
-    picture.fill(QColor(color));picture.save(str(root/'frames'/f'{n:08d}.png'))
-   (root/'info.json').write_text(json.dumps(dict(key=root.name,family=enhance.signature(p.media[0],item,0,10,False),source_start=0,frames=2,fps=10,backend='test')))
-   try:
-    job=prepare_recipe(p,ExportPreset('test','h264',10,192,''),folder,False,{},'unused',None,None)
-    spec=next(iter(job['raw_sources'].values()));source=RawSource(spec)
-    try:
-     for n,color in enumerate(((17,51,85),(119,153,187))):
-      pixels=source.frame(n/10);np.testing.assert_array_equal(pixels[142,80,:3],color)
-    finally:source.close()
-    (root/'frames/00000001.png').unlink();source=RawSource(spec)
-    try:
-     source.frame(0)
-     with self.assertRaises(RuntimeError):source.frame(.1)
-    finally:source.close()
-   finally:shutil.rmtree(root);enhance._range_indexes.clear()
-
  def test_identical_opacity_keys_do_not_turn_long_holds_into_dense_animation(self):
   p=self.project();p.timeline[0].duration=8
   p.timeline[0].graphic_data['scene']['nodes'][0]['keyframes']['opacity']=[dict(time=0,value=0),dict(time=.12,value=100),dict(time=7.8,value=100),dict(time=8,value=0)]

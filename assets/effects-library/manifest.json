@@ -63,7 +63,7 @@
       "decoded_frames": 96
     },
     "Cross Dissolve": {
-      "version": 2,
+      "version": 3,
       "category": "Video Transitions",
       "thumbnail": "d329a204ef41c7c0.webp",
       "preview": "d329a204ef41c7c0.kcpreview",
@@ -481,7 +481,7 @@
       "decoded_frames": 96
     },
     "Dip to Color / White Flash": {
-      "version": 2,
+      "version": 3,
       "category": "Video Transitions",
       "thumbnail": "1e02a79c8b8895fd.webp",
       "preview": "1e02a79c8b8895fd.kcpreview",
@@ -492,7 +492,7 @@
       "decoded_frames": 96
     },
     "Dip to Black": {
-      "version": 2,
+      "version": 3,
       "category": "Video Transitions",
       "thumbnail": "bcc015520d165cfb.webp",
       "preview": "bcc015520d165cfb.kcpreview",
@@ -503,7 +503,7 @@
       "decoded_frames": 96
     },
     "Blur Dissolve": {
-      "version": 2,
+      "version": 3,
       "category": "Video Transitions",
       "thumbnail": "bad7c7b24d7e2b08.webp",
       "preview": "bad7c7b24d7e2b08.kcpreview",
@@ -514,7 +514,7 @@
       "decoded_frames": 96
     },
     "Additive Dissolve": {
-      "version": 2,
+      "version": 3,
       "category": "Video Transitions",
       "thumbnail": "78fd981170645f2c.webp",
       "preview": "78fd981170645f2c.kcpreview",
@@ -525,7 +525,7 @@
       "decoded_frames": 96
     },
     "Smooth Dissolve": {
-      "version": 2,
+      "version": 3,
       "category": "Video Transitions",
       "thumbnail": "749fb8b44c2ec033.webp",
       "preview": "749fb8b44c2ec033.kcpreview",
@@ -536,7 +536,7 @@
       "decoded_frames": 96
     },
     "Wipe Left": {
-      "version": 2,
+      "version": 4,
       "category": "Video Transitions",
       "thumbnail": "87c464c5adb6c1a6.webp",
       "preview": "87c464c5adb6c1a6.kcpreview",
@@ -547,7 +547,7 @@
       "decoded_frames": 96
     },
     "Wipe Right": {
-      "version": 2,
+      "version": 4,
       "category": "Video Transitions",
       "thumbnail": "9ddc90c96ea98d2b.webp",
       "preview": "9ddc90c96ea98d2b.kcpreview",
@@ -558,7 +558,7 @@
       "decoded_frames": 96
     },
     "Wipe Up": {
-      "version": 2,
+      "version": 4,
       "category": "Video Transitions",
       "thumbnail": "c61098d6fd1459c5.webp",
       "preview": "c61098d6fd1459c5.kcpreview",
@@ -569,7 +569,7 @@
       "decoded_frames": 96
     },
     "Wipe Down": {
-      "version": 2,
+      "version": 4,
       "category": "Video Transitions",
       "thumbnail": "64fb278f8081ee78.webp",
       "preview": "64fb278f8081ee78.kcpreview",
@@ -580,7 +580,7 @@
       "decoded_frames": 96
     },
     "Split Wipe": {
-      "version": 2,
+      "version": 4,
       "category": "Video Transitions",
       "thumbnail": "f166904497adc817.webp",
       "preview": "f166904497adc817.kcpreview",
@@ -591,7 +591,7 @@
       "decoded_frames": 96
     },
     "Clock Wipe": {
-      "version": 2,
+      "version": 4,
       "category": "Video Transitions",
       "thumbnail": "075efaacec18e8e1.webp",
       "preview": "075efaacec18e8e1.kcpreview",
@@ -602,7 +602,7 @@
       "decoded_frames": 96
     },
     "Push Left (Swipe)": {
-      "version": 2,
+      "version": 3,
       "category": "Video Transitions",
       "thumbnail": "46c2b788fa67963d.webp",
       "preview": "46c2b788fa67963d.kcpreview",
@@ -613,7 +613,7 @@
       "decoded_frames": 96
     },
     "Push Right (Swipe)": {
-      "version": 2,
+      "version": 3,
       "category": "Video Transitions",
       "thumbnail": "c811b4c1085179ec.webp",
       "preview": "c811b4c1085179ec.kcpreview",
@@ -624,7 +624,7 @@
       "decoded_frames": 96
     },
     "Push Up (Swipe)": {
-      "version": 2,
+      "version": 3,
       "category": "Video Transitions",
       "thumbnail": "87d462cd218ed4ab.webp",
       "preview": "87d462cd218ed4ab.kcpreview",
@@ -635,7 +635,7 @@
       "decoded_frames": 96
     },
     "Push Down (Swipe)": {
-      "version": 2,
+      "version": 3,
       "category": "Video Transitions",
       "thumbnail": "f1ace083a477cf05.webp",
       "preview": "f1ace083a477cf05.kcpreview",
@@ -646,7 +646,7 @@
       "decoded_frames": 96
     },
     "Slide In": {
-      "version": 2,
+      "version": 3,
       "category": "Video Transitions",
       "thumbnail": "03b7559c8273a908.webp",
       "preview": "03b7559c8273a908.kcpreview",
@@ -657,7 +657,7 @@
       "decoded_frames": 96
     },
     "Slide Out": {
-      "version": 2,
+      "version": 3,
       "category": "Video Transitions",
       "thumbnail": "a1384d045113d295.webp",
       "preview": "a1384d045113d295.kcpreview",
@@ -668,7 +668,7 @@
       "decoded_frames": 96
     },
     "Zoom In (Whoosh)": {
-      "version": 2,
+      "version": 3,
       "category": "Video Transitions",
       "thumbnail": "ab5b59ead14fa2ae.webp",
       "preview": "ab5b59ead14fa2ae.kcpreview",
@@ -679,7 +679,7 @@
       "decoded_frames": 96
     },
     "Whip Pan Transition": {
-      "version": 2,
+      "version": 3,
       "category": "Video Transitions",
       "thumbnail": "ae0e40c8e74132be.webp",
       "preview": "ae0e40c8e74132be.kcpreview",
@@ -690,7 +690,7 @@
       "decoded_frames": 96
     },
     "Digital Glitch": {
-      "version": 2,
+      "version": 3,
       "category": "Video Transitions",
       "thumbnail": "bbd6f8f77b8315da.webp",
       "preview": "bbd6f8f77b8315da.kcpreview",
@@ -701,7 +701,7 @@
       "decoded_frames": 96
     },
     "RGB Split Glitch": {
-      "version": 2,
+      "version": 3,
       "category": "Video Transitions",
       "thumbnail": "2826f9d853c0da4b.webp",
       "preview": "2826f9d853c0da4b.kcpreview",
@@ -712,7 +712,7 @@
       "decoded_frames": 96
     },
     "Film Roll": {
-      "version": 2,
+      "version": 3,
       "category": "Video Transitions",
       "thumbnail": "8bf2c4c8b27de9ee.webp",
       "preview": "8bf2c4c8b27de9ee.kcpreview",
@@ -723,7 +723,7 @@
       "decoded_frames": 96
     },
     "Lens Flare Flash": {
-      "version": 2,
+      "version": 3,
       "category": "Video Transitions",
       "thumbnail": "ba620210e978b6c7.webp",
       "preview": "ba620210e978b6c7.kcpreview",
@@ -734,7 +734,7 @@
       "decoded_frames": 96
     },
     "Pixelate": {
-      "version": 2,
+      "version": 3,
       "category": "Video Transitions",
       "thumbnail": "f4982f86e73276c7.webp",
       "preview": "f4982f86e73276c7.kcpreview",
@@ -745,7 +745,7 @@
       "decoded_frames": 96
     },
     "Wave Sweep": {
-      "version": 2,
+      "version": 4,
       "category": "Video Transitions",
       "thumbnail": "eab569026287acff.webp",
       "preview": "eab569026287acff.kcpreview",
@@ -888,7 +888,7 @@
       "decoded_frames": 96
     },
     "Pixel Dissolve": {
-      "version": 2,
+      "version": 4,
       "category": "Video Transitions",
       "thumbnail": "6a09fbf8b948a51a.webp",
       "preview": "6a09fbf8b948a51a.kcpreview",
@@ -910,7 +910,7 @@
       "decoded_frames": 96
     },
     "Circle Iris": {
-      "version": 2,
+      "version": 4,
       "category": "Video Transitions",
       "thumbnail": "df04a53b0e090724.webp",
       "preview": "df04a53b0e090724.kcpreview",
@@ -921,7 +921,7 @@
       "decoded_frames": 96
     },
     "Diamond Iris": {
-      "version": 2,
+      "version": 4,
       "category": "Video Transitions",
       "thumbnail": "4849d47f5f0aa369.webp",
       "preview": "4849d47f5f0aa369.kcpreview",
@@ -932,7 +932,7 @@
       "decoded_frames": 96
     },
     "Star Iris": {
-      "version": 2,
+      "version": 4,
       "category": "Video Transitions",
       "thumbnail": "e9558a9c03ad72fb.webp",
       "preview": "e9558a9c03ad72fb.kcpreview",
@@ -943,7 +943,7 @@
       "decoded_frames": 96
     },
     "Venetian Blinds": {
-      "version": 2,
+      "version": 4,
       "category": "Video Transitions",
       "thumbnail": "c91f474a2968bb07.webp",
       "preview": "c91f474a2968bb07.kcpreview",
@@ -954,7 +954,7 @@
       "decoded_frames": 96
     },
     "Chevron Sweep": {
-      "version": 2,
+      "version": 4,
       "category": "Video Transitions",
       "thumbnail": "fdf8b92d67f6e766.webp",
       "preview": "fdf8b92d67f6e766.kcpreview",
@@ -965,7 +965,7 @@
       "decoded_frames": 96
     },
     "Diagonal Sweep": {
-      "version": 2,
+      "version": 4,
       "category": "Video Transitions",
       "thumbnail": "838f52d41d81732d.webp",
       "preview": "838f52d41d81732d.kcpreview",
@@ -976,7 +976,7 @@
       "decoded_frames": 96
     },
     "Hexagon Reveal": {
-      "version": 2,
+      "version": 4,
       "category": "Video Transitions",
       "thumbnail": "dccf893d3a89559d.webp",
       "preview": "dccf893d3a89559d.kcpreview",
@@ -987,7 +987,7 @@
       "decoded_frames": 96
     },
     "Pinwheel": {
-      "version": 2,
+      "version": 4,
       "category": "Video Transitions",
       "thumbnail": "1243b6a5e83151ec.webp",
       "preview": "1243b6a5e83151ec.kcpreview",
@@ -1028,15 +1028,6 @@
       "engine": "Qt Quick / Direct3D 11 motion stage",
       "source": "designed motion graphics",
       "decoded_frames": 96
-    },
-    "AI Enhance": {
-      "version": 1,
-      "category": "Quality Enhancer",
-      "thumbnail": "6e34f07c614a39be.webp",
-      "preview": null,
-      "temporal": false,
-      "engine": "Qt Quick / Direct3D 11 motion stage",
-      "source": "designed motion graphics"
     },
     "Chroma Key": {
       "version": 1,
@@ -1105,42 +1096,6 @@
       "version": 2,
       "category": "Face Filters",
       "thumbnail": "d3d86d38270c6bd5.webp",
-      "preview": null,
-      "temporal": false,
-      "engine": "Qt Quick / Direct3D 11 motion stage",
-      "source": "designed motion graphics"
-    },
-    "Puppy Ears & Nose": {
-      "version": 2,
-      "category": "Face Filters",
-      "thumbnail": "5e85b12eab1e2fc9.webp",
-      "preview": null,
-      "temporal": false,
-      "engine": "Qt Quick / Direct3D 11 motion stage",
-      "source": "designed motion graphics"
-    },
-    "Cat Ears & Whiskers": {
-      "version": 2,
-      "category": "Face Filters",
-      "thumbnail": "1253fc1dda55e34b.webp",
-      "preview": null,
-      "temporal": false,
-      "engine": "Qt Quick / Direct3D 11 motion stage",
-      "source": "designed motion graphics"
-    },
-    "AR Plague Mask": {
-      "version": 2,
-      "category": "Face Filters",
-      "thumbnail": "533879e56c6e91f5.webp",
-      "preview": null,
-      "temporal": false,
-      "engine": "Qt Quick / Direct3D 11 motion stage",
-      "source": "designed motion graphics"
-    },
-    "AR Pixel Glasses": {
-      "version": 2,
-      "category": "Face Filters",
-      "thumbnail": "3774ddbb3face4d9.webp",
       "preview": null,
       "temporal": false,
       "engine": "Qt Quick / Direct3D 11 motion stage",
@@ -1980,7 +1935,7 @@
       "decoded_frames": 96
     },
     "Camera Shake Cut": {
-      "version": 2,
+      "version": 4,
       "category": "Video Transitions",
       "thumbnail": "e06d657e15998623.webp",
       "preview": "e06d657e15998623.kcpreview",
@@ -2000,7 +1955,7 @@
       "decoded_frames": 96
     },
     "Strobe Cut": {
-      "version": 2,
+      "version": 4,
       "category": "Video Transitions",
       "thumbnail": "93c0c318b0e6c7d5.webp",
       "preview": "93c0c318b0e6c7d5.kcpreview",
@@ -2010,7 +1965,7 @@
       "decoded_frames": 96
     },
     "Spiral Wipe": {
-      "version": 2,
+      "version": 4,
       "category": "Video Transitions",
       "thumbnail": "2df584275bdbf54f.webp",
       "preview": "2df584275bdbf54f.kcpreview",
@@ -2020,7 +1975,7 @@
       "decoded_frames": 96
     },
     "Checkerboard Zoom": {
-      "version": 2,
+      "version": 4,
       "category": "Video Transitions",
       "thumbnail": "2bf971f6ab81b8de.webp",
       "preview": "2bf971f6ab81b8de.kcpreview",
@@ -2030,7 +1985,7 @@
       "decoded_frames": 96
     },
     "Random Bars": {
-      "version": 2,
+      "version": 4,
       "category": "Video Transitions",
       "thumbnail": "ed0c1ede022d5c7e.webp",
       "preview": "ed0c1ede022d5c7e.kcpreview",
@@ -2040,7 +1995,7 @@
       "decoded_frames": 96
     },
     "Ink Bleed": {
-      "version": 2,
+      "version": 4,
       "category": "Video Transitions",
       "thumbnail": "5ef968070cd5a7be.webp",
       "preview": "5ef968070cd5a7be.kcpreview",
@@ -2053,6 +2008,106 @@
       "version": 1,
       "category": "Graphics",
       "thumbnail": "8ecd7bb7b91e3047.webp",
+      "preview": null,
+      "temporal": false,
+      "engine": "Qt Quick / Direct3D 11 motion stage",
+      "source": "designed motion graphics"
+    },
+    "Roaming Watermark": {
+      "version": 1,
+      "category": "Graphics",
+      "thumbnail": "fd2cd3de1de09e46.webp",
+      "preview": null,
+      "temporal": false,
+      "engine": "Qt Quick / Direct3D 11 motion stage",
+      "source": "designed motion graphics"
+    },
+    "Stopwatch": {
+      "version": 1,
+      "category": "Graphics",
+      "thumbnail": "cb880222ede338d3.webp",
+      "preview": "cb880222ede338d3.kcpreview",
+      "temporal": true,
+      "engine": "Qt Quick / Direct3D 11 motion stage",
+      "source": "designed motion graphics",
+      "decoded_frames": 96
+    },
+    "Slim Face": {
+      "version": 2,
+      "category": "Face Filters",
+      "thumbnail": "adc15ebba2eeb81c.webp",
+      "preview": null,
+      "temporal": false,
+      "engine": "Qt Quick / Direct3D 11 motion stage",
+      "source": "designed motion graphics"
+    },
+    "Tiny Face": {
+      "version": 2,
+      "category": "Face Filters",
+      "thumbnail": "2f4f387a1106cd4b.webp",
+      "preview": null,
+      "temporal": false,
+      "engine": "Qt Quick / Direct3D 11 motion stage",
+      "source": "designed motion graphics"
+    },
+    "Big Head": {
+      "version": 2,
+      "category": "Face Filters",
+      "thumbnail": "8d3e03dec3aed11b.webp",
+      "preview": null,
+      "temporal": false,
+      "engine": "Qt Quick / Direct3D 11 motion stage",
+      "source": "designed motion graphics"
+    },
+    "Alien": {
+      "version": 2,
+      "category": "Face Filters",
+      "thumbnail": "72e4646b0bfe3620.webp",
+      "preview": null,
+      "temporal": false,
+      "engine": "Qt Quick / Direct3D 11 motion stage",
+      "source": "designed motion graphics"
+    },
+    "Lipstick": {
+      "version": 2,
+      "category": "Face Filters",
+      "thumbnail": "d82f2dad16543d02.webp",
+      "preview": null,
+      "temporal": false,
+      "engine": "Qt Quick / Direct3D 11 motion stage",
+      "source": "designed motion graphics"
+    },
+    "Blush": {
+      "version": 2,
+      "category": "Face Filters",
+      "thumbnail": "c5c152f7e89062d2.webp",
+      "preview": null,
+      "temporal": false,
+      "engine": "Qt Quick / Direct3D 11 motion stage",
+      "source": "designed motion graphics"
+    },
+    "Pixel Glasses": {
+      "version": 2,
+      "category": "Face Filters",
+      "thumbnail": "adb43486474fa39e.webp",
+      "preview": null,
+      "temporal": false,
+      "engine": "Qt Quick / Direct3D 11 motion stage",
+      "source": "designed motion graphics"
+    },
+    "Aviator Sunglasses": {
+      "version": 2,
+      "category": "Face Filters",
+      "thumbnail": "3310489c3b253514.webp",
+      "preview": null,
+      "temporal": false,
+      "engine": "Qt Quick / Direct3D 11 motion stage",
+      "source": "designed motion graphics"
+    },
+    "Gold Crown": {
+      "version": 2,
+      "category": "Face Filters",
+      "thumbnail": "0f8e25a6e6a6aef6.webp",
       "preview": null,
       "temporal": false,
       "engine": "Qt Quick / Direct3D 11 motion stage",

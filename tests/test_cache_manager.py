@@ -26,14 +26,14 @@ class CacheManagerTests(unittest.TestCase):
         from PySide6.QtWidgets import QMessageBox
         window=MainWindow();window.autosave_timer.stop()
         try:
-            dialog=CacheManagerDialog(window);check=dialog.rows['ai-enhance'][0];check.setEnabled(True);check.setChecked(True)
+            dialog=CacheManagerDialog(window);check=dialog.rows['compounds'][0];check.setEnabled(True);check.setChecked(True)
             gpu=Mock()
             with patch.object(window.preview,'gpu',gpu),patch('kinetic_cut.cache_manager.clear',return_value=(1,10)),patch.object(QMessageBox,'question',return_value=QMessageBox.Yes),patch.object(QMessageBox,'information'):
-                dialog.clear_selected();gpu.invalidate_caches.assert_called_once_with()
+                dialog.clear_selected();self.assertTrue(dialog.wait_for_clear());gpu.invalidate_caches.assert_called_once_with()
             dialog.close()
         finally:self.close_window(window)
 
-    def test_ai_download_is_visible_and_removable_even_when_incomplete(self):
+    def test_graphics_engine_is_visible_and_removable_even_when_incomplete(self):
         from kinetic_cut.ui import MainWindow
         from kinetic_cut import feature_packs
         with tempfile.TemporaryDirectory() as directory:
@@ -42,11 +42,55 @@ class CacheManagerTests(unittest.TestCase):
             window=MainWindow();window.autosave_timer.stop()
             try:
                 original=feature_packs.component_root
-                with patch.object(feature_packs,'component_root',side_effect=lambda key:root if key=='enhance' else data/'missing'/key),patch('kinetic_cut.config.DATA_DIR',data):
+                with patch.object(feature_packs,'component_root',side_effect=lambda key:root if key=='graphics' else data/'missing'/key),patch('kinetic_cut.config.DATA_DIR',data):
                     dialog=CacheManagerDialog(window)
-                    self.assertIn('enhance',dialog.component_rows);self.assertEqual(dialog.component_rows['enhance'][0].text(),'AI Enhance')
-                    feature_packs.remove('enhance');self.assertFalse(root.exists());dialog.refresh();self.assertTrue(dialog.component_rows['enhance'][0].isHidden());dialog.close()
+                    self.assertIn('graphics',dialog.component_rows);self.assertEqual(dialog.component_rows['graphics'][0].text(),'NVIDIA graphics engine')
+                    feature_packs.remove('graphics');self.assertFalse(root.exists());dialog.refresh();self.assertTrue(dialog.component_rows['graphics'][0].isHidden());dialog.close()
             finally:self.close_window(window)
+    def test_clearing_runs_off_the_interface_and_holds_the_window_open(self):
+        import threading
+        from kinetic_cut.ui import MainWindow
+        from PySide6.QtWidgets import QMessageBox
+        window=MainWindow();window.autosave_timer.stop();gate=threading.Event();where=[]
+        def slow(progress=None):
+            where.append(threading.current_thread() is threading.main_thread());progress(0,900);gate.wait(20);return 900,10
+        try:
+            dialog=CacheManagerDialog(window);self.assertTrue(dialog.wait_for_scan())
+            dialog.recovery_check.setEnabled(True);dialog.recovery_check.setChecked(True);dialog.show()
+            with patch('kinetic_cut.recovery_store.clear_inactive',side_effect=slow),patch.object(QMessageBox,'question',return_value=QMessageBox.Yes),patch.object(QMessageBox,'information') as told:
+                dialog.clear_selected();told.assert_not_called()
+                self.assertFalse(dialog.done_button.isEnabled());dialog.reject();dialog.close();self.assertTrue(dialog.isVisible())
+                gate.set();self.assertTrue(dialog.wait_for_clear());told.assert_called_once()
+            self.assertEqual(where,[False]);self.assertTrue(dialog.done_button.isEnabled());self.assertFalse(dialog.recovery_check.isChecked())
+            dialog.close();self.assertFalse(dialog.isVisible())
+        finally:gate.set();self.close_window(window)
+
+    def test_compound_previews_go_when_replaced_or_unused(self):
+        import os,time
+        from kinetic_cut.cache_manager import prune_compounds,clear_on_exit,remove_retired
+        with tempfile.TemporaryDirectory() as directory:
+            root=Path(directory);folder=root/'compounds';folder.mkdir();now=time.time()
+            for name,age in (('old-solid.mkv',4),('new-solid.mkv',1),('new-audio.mkv',1),('notes.txt',9)):
+                (folder/name).write_bytes(b'1234');os.utime(folder/name,(now-age*86400,)*2)
+            self.assertEqual(prune_compounds(root=root),(1,4));self.assertEqual({p.name for p in folder.iterdir()},{'new-solid.mkv','new-audio.mkv','notes.txt'})
+            clear_on_exit({'clear_playback_cache_on_exit':False},root,power={},compounds={'new-solid.mkv'});self.assertTrue((folder/'new-solid.mkv').is_file())
+            clear_on_exit({},root,power={},compounds={'new-solid.mkv'});self.assertEqual({p.name for p in folder.iterdir()},{'new-audio.mkv','notes.txt'})
+            (root/'ai-enhance/a').mkdir(parents=True);(root/'ai-enhance/a/0.png').write_bytes(b'1');remove_retired(root).join(10)
+            self.assertFalse((root/'ai-enhance').exists());self.assertIsNone(remove_retired(root))
+
+    def test_only_previews_replaced_by_a_later_edit_are_superseded(self):
+        from types import SimpleNamespace
+        from kinetic_cut.compound_ui import CompoundController as C
+        with tempfile.TemporaryDirectory() as directory:
+            folder=Path(directory);state=SimpleNamespace(_seen=set(),_current={});one,two=SimpleNamespace(id='one'),SimpleNamespace(id='two')
+            import os
+            (folder/'a-solid.mkv').write_bytes(b'1');os.utime(folder/'a-solid.mkv',(1,1))
+            C._note(state,one,folder/'a-audio.mkv',folder/'a-solid.mkv');C._note(state,two,folder/'c-solid.mkv')
+            self.assertGreater((folder/'a-solid.mkv').stat().st_mtime,1000,'A preview in use must not look idle')
+            self.assertEqual(C.superseded(state),set())
+            C._note(state,one,folder/'b-audio.mkv',folder/'b-solid.mkv');self.assertEqual(C.superseded(state),{'a-audio.mkv','a-solid.mkv'})
+            C._note(state,one,folder/'a-audio.mkv',folder/'a-solid.mkv');self.assertEqual(C.superseded(state),{'b-audio.mkv','b-solid.mkv'},'Undo makes the earlier one current again')
+
     def test_file_menu_placement_and_three_theme_palette(self):
         from kinetic_cut.ui import MainWindow
         window=MainWindow(); window.autosave_timer.stop()
@@ -59,7 +103,7 @@ class CacheManagerTests(unittest.TestCase):
                 dialog=CacheManagerDialog(window)
                 self.assertEqual(dialog.palette().color(QPalette.Window),
                                  QApplication.instance().palette().color(QPalette.Window))
-                self.assertEqual(set(dialog.rows),{'ai-enhance','transcripts','edit-reviews','motion-renders','thumbs','proxies','waveforms','compounds','vision-renders','projects','audio-preview','update-downloads'})
+                self.assertEqual(set(dialog.rows),{'transcripts','edit-reviews','motion-renders','thumbs','proxies','waveforms','compounds','vision-renders','projects','audio-preview','update-downloads'})
                 self.assertFalse(dialog.recovery_check.isChecked())
                 dialog.close();dialog.deleteLater()
                 from PySide6.QtCore import QEvent

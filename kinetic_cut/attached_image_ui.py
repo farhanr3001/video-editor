@@ -58,6 +58,8 @@ def apply(window,item_id=''):
         effect=new_effect(path)
     window.flush_text_edit(); item.effects.append(effect); remember(window.settings,effect); _save(window)
     window.model_changed(); show(window,item)
+    from .effects_library import used
+    used(window,NAME)
     window.statusBar().showMessage('Attached '+Path(effect['image']).name+' · follows the clip',3000)
 
 

@@ -5,6 +5,7 @@ weak, excluded from snapshots, and update one interval when a clip is dragged.
 """
 import bisect
 import copy
+import dataclasses
 import math
 import weakref
 
@@ -33,11 +34,42 @@ class IndexedRecord:
         return result
     def __deepcopy__(self,memo):
         result=type(self).__new__(type(self));memo[id(self)]=result
-        result.__dict__.update({k:copy.deepcopy(v,memo) for k,v in self.__dict__.items() if k!='_index_owners'})
+        result.__dict__.update({k:quick_copy(v,memo) for k,v in self.__dict__.items() if k!='_index_owners'})
         return result
 
 
 _MISSING=object()
+_PLAIN=frozenset((str,int,float,bool,type(None),bytes))
+_simple_classes={}
+
+
+def _simple(cls):
+    """True for an ordinary data class that copy.deepcopy would rebuild field by field."""
+    known=_simple_classes.get(cls)
+    if known is None:
+        known=_simple_classes[cls]=(dataclasses.is_dataclass(cls) and not issubclass(cls,IndexedRecord)
+            and '__slots__' not in cls.__dict__ and cls.__reduce_ex__ is object.__reduce_ex__ and cls.__reduce__ is object.__reduce__
+            and not any(hasattr(cls,name) for name in ('__deepcopy__','__copy__','__getstate__','__setstate__','__getnewargs__','__getnewargs_ex__')))
+    return known
+
+
+def quick_copy(value,memo):
+    """copy.deepcopy for project data, without its per-value bookkeeping.
+
+    Undo, redo, history and autosave copy every clip of the timeline. The general
+    copier spent most of that time on numbers and text, which need no copying. Plain
+    lists, dictionaries and simple data classes are rebuilt directly; anything else
+    still goes through copy.deepcopy. Project data is a tree (it is saved as JSON), so
+    one object reached twice inside a clip becomes two equal copies.
+    """
+    cls=value.__class__
+    if cls in _PLAIN:return value
+    if cls is list:return [quick_copy(v,memo) for v in value]
+    if cls is dict:return {(k if k.__class__ in _PLAIN else copy.deepcopy(k,memo)):quick_copy(v,memo) for k,v in value.items()}
+    if cls is tuple:return tuple([quick_copy(v,memo) for v in value])
+    if _simple(cls):
+        result=cls.__new__(cls);result.__dict__.update({k:quick_copy(v,memo) for k,v in value.__dict__.items()});return result
+    return copy.deepcopy(value,memo)
 
 
 class IndexedList(list):

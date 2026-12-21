@@ -22,7 +22,9 @@ def legacy_frame(project,transition,images,size):
 
 def configure_layers(project,layers,error):
  """Add bounded pair passes without changing the document or source clocks."""
- new=[t for t in project.transitions if t.name in native_names() and t.track in project.video_tracks and project.track_states.get(t.track,{}).get('visible',True)]
+ from .legacy_transition_gpu import local
+ plain={v['id']:v for v in layers}
+ new=[t for t in project.transitions if t.name in native_names() and not local(project,t,plain) and t.track in project.video_tracks and project.track_states.get(t.track,{}).get('visible',True)]
  if not new:
   from .legacy_transition_gpu import configure_layers as legacy
   return legacy(project,layers,error)
@@ -81,6 +83,8 @@ def prepare(project,directory,preset,ffmpeg,prepared,progress,cancel):
   if shutil.disk_usage(directory).free<256*1024**2:raise RuntimeError('Not enough free space for exact transition preparation')
  for number,trans in enumerate(transitions):
   check();sides=[];paths=[];gpu=None;gpu_failed=False
+  from .legacy_transition_gpu import box_ok
+  boxed=trans.name not in ALL_NAMES or box_ok(project,trans)   # drawn inside the clips' rectangle, like the viewer
   first=math.ceil(trans.start*fps-1e-7);last=math.ceil(trans.end*fps-1e-7)
   if first>=last:continue
   try:
@@ -89,7 +93,7 @@ def prepare(project,directory,preset,ffmpeg,prepared,progress,cancel):
     if not item or item.muted:sides.append(None);continue
     low=min(max(first/fps,item.start),max(item.start,item.start+item.duration-1/fps))
     high=max(low+1/fps,min(last/fps,item.start+item.duration))
-    if trans.name not in ALL_NAMES:
+    if boxed:
      media=project.media_by_id(item.media_id)
      if media.kind=='image':sides.append((None,low,item));continue
      sides.append((Source(media.path,item.in_point+(low-item.start)*item.speed),low,item));continue
@@ -108,11 +112,11 @@ def prepare(project,directory,preset,ffmpeg,prepared,progress,cancel):
      for side in sides:
       if side is None:images.append(None);continue
       reader,low,item=side;seconds=max(0,min(at,item.start+item.duration-1/fps)-low)
-      if trans.name not in ALL_NAMES:
+      if boxed:
        if reader is None:images.append(QImage(project.media_by_id(item.media_id).path));continue
        seconds=item.in_point+(low-item.start+seconds)*item.speed
       data=reader.frame(seconds);h,w=data.shape[:2];images.append(QImage(data.data,w,h,w*4,QImage.Format_RGBA8888).copy())
-     if trans.name in ALL_NAMES:
+     if not boxed:
       # Same Qt Quick transition shaders as the preview, drawn by the GPU in a producer process; CPU blending is only a fallback.
       if gpu is None and not gpu_failed:
        try:

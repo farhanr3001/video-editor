@@ -146,8 +146,13 @@ def can_expand(project, item, child, needs_effects=True):
         return False
     if needs_effects and (not _carried(item) or abs(a.fps - b.fps) > EDGE or (a.blur, a.background_brightness, a.background_contrast) != (b.blur, b.background_brightness, b.background_contrast)):
         return False
-    if any(item.id in (t.left_item_id, t.right_item_id) for t in project.transitions):
-        return False
+    # A transition on the compound plays live on the clips inside it (see expand). Until 20 December 2026 any
+    # transition forced a complete render of the compound, and a black viewer until that finished.
+    for t in project.transitions:
+        if item.id in (t.left_item_id, t.right_item_id):
+            other = project.item_by_id(t.right_item_id if t.left_item_id == item.id else t.left_item_id) if (t.left_item_id and t.right_item_id) else None
+            if other and other.track != item.track:
+                return False
     if not needs_effects:
         return True
     speed = item.speed; begin, end = item.in_point, item.in_point + item.duration * speed
@@ -213,8 +218,15 @@ def expand(project, stand_in=None, decoded=None):
             continue
         if can_expand(project, item, child) or stand_in and stand_in(project.media_by_id(item.media_id)) and can_expand(project, item, child, False):
             live[item.id] = child
+    # Both sides of a transition are shown the same way: live on both, or rendered on both.
+    while True:
+        alone = {side for t in project.transitions for side, other in ((t.left_item_id, t.right_item_id), (t.right_item_id, t.left_item_id))
+                 if side in live and other and other not in live and decoded.get(getattr(project.item_by_id(other), 'media_id', None)) is not None}
+        if not alone:break
+        for key in alone:live.pop(key)
     if not live:
         return project, {}
+    edges = {}
     scene = copy.copy(project)
     scene.media = list(project.media); scene.captions = list(project.captions); scene.transitions = list(project.transitions)
     scene.video_tracks = list(project.video_tracks); scene.track_states = dict(project.track_states); scene.timeline = []
@@ -257,6 +269,9 @@ def expand(project, stand_in=None, decoded=None):
             if cut > EDGE and not (media and media.kind == 'image'):piece.in_point = inner.in_point + cut * piece.speed
             piece.id = prefix + inner.id; piece.start = start; piece.duration = stop - start; piece.track = lane(inner.track)
             piece.media_id = renamed.get(inner.media_id, inner.media_id); scene.timeline.append(piece)
+            if not piece.muted:
+                if start - item.start <= EDGE:edges.setdefault(item.id, ({}, {}))[0][piece.track] = piece.id
+                if end - stop <= EDGE:edges.setdefault(item.id, ({}, {}))[1][piece.track] = piece.id
         for transition in inner_scene.transitions:
             if transition.track not in wanted or at(transition.start) >= end or at(transition.end) <= item.start:continue
             piece = copy.copy(transition); piece.id = prefix + transition.id; piece.start = at(transition.start); piece.duration = transition.duration / speed; piece.track = lane(transition.track)
@@ -272,6 +287,27 @@ def expand(project, stand_in=None, decoded=None):
                     cut = start - opening
                     piece.word_timings = [dict(w, start=max(0., w['start'] - cut), end=max(0., w['end'] - cut)) if 'start' in w and 'end' in w else w for w in piece.word_timings]
                 piece.style = copy.copy(inner_scene.caption_style(caption)); piece.customize = True; scene.captions.append(piece)
+    # A transition on a live compound moves to the clips that open and close it, one copy per lane inside.
+    moved_transitions = []
+    for transition in scene.transitions:
+        if transition.left_item_id not in live and transition.right_item_id not in live:
+            moved_transitions.append(transition); continue
+        closing = edges.get(transition.left_item_id, ({}, {}))[1]; opening_clips = edges.get(transition.right_item_id, ({}, {}))[0]
+        names = sorted(set(closing) | set(opening_clips))
+        # An ordinary clip on the other side joins the compound's lane in this scene only, so the two can blend.
+        for ordinary, table in ((transition.left_item_id, 'closing'), (transition.right_item_id, 'opening')):
+            if ordinary and ordinary not in live and names:
+                for index, entry in enumerate(scene.timeline):
+                    if entry.id == ordinary:
+                        entry = copy.copy(entry); entry.track = names[0]; scene.timeline[index] = entry
+                        if table == 'closing':closing = {names[0]: ordinary}
+                        else:opening_clips = {names[0]: ordinary}
+                        break
+        for n, name in enumerate(names):
+            piece = copy.copy(transition); piece.track = name; piece.left_item_id = closing.get(name, ''); piece.right_item_id = opening_clips.get(name, '')
+            if n:piece.id = transition.id + MARK + str(n)
+            moved_transitions.append(piece)
+    scene.transitions = moved_transitions
     ordered = []
     for track in project.video_tracks:
         ordered.append(track); inner_lanes = [(n, v[1]) for n, v in lanes.items() if v[0] == track]

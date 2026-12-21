@@ -90,11 +90,11 @@ def stripped_project(project):
     view=copy.copy(project); view.timeline=[stripped(item) for item in project.timeline]; return view
 
 
-def current(item,local,width,height):
+def current(item,local,width,height,project=None):
     """The clip as drawn at a clip-local time: keyframes, then Visual FX."""
     from .keyframes import evaluated
     from .visual_fx import evaluate_visual_fx,apply_visual_fx_to_transform
-    shown=evaluated(item,local); fx=evaluate_visual_fx(shown,local,width,height)
+    shown=evaluated(item,local); fx=evaluate_visual_fx(shown,local,width,height,project)
     if fx.is_active:
         shown=copy.copy(shown); shown.transform=copy.copy(shown.transform); apply_visual_fx_to_transform(shown.transform,fx)
     return shown
@@ -143,7 +143,7 @@ def placements(project,item,at,shown=None):
     if not effects or not item.start<=at<item.start+item.duration:return []
     media=project.media_by_id(item.media_id)
     if not media:return []
-    s=project.settings; local=at-item.start; shown=shown or current(item,local,s.width,s.height)
+    s=project.settings; local=at-item.start; shown=shown or current(item,local,s.width,s.height,project)
     alpha=max(0.,min(1.,shown.opacity/100))
     if item.fade_in:alpha*=min(1.,max(0.,local/item.fade_in))
     if item.fade_out:alpha*=min(1.,max(0.,(item.duration-local)/item.fade_out))
@@ -205,7 +205,7 @@ def expanded(project):
                 times=[max(0.,f/s.fps-item.start) for f in range(first,last)]
             else:times=[0.]
             for local in times or [0.]:
-                rect=place(current(item,local,s.width,s.height),source,effect,s.width,s.height)
+                rect=place(current(item,local,s.width,s.height,project),source,effect,s.width,s.height)
                 samples.append((local,(rect[0]+rect[2]/2)/s.width,(rect[1]+rect[3]/2)/s.height))
             keys={}
             for axis,column,extent in (('x',1,s.width),('y',2,s.height)):

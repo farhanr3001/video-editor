@@ -2361,7 +2361,7 @@ float4 creativePixel(V v):SV_Target{
 float4 mixPixel(V v):SV_Target{return lerp(original.SampleLevel(sampleImage,v.uv,0),samplePixel(v.uv),extra.x);}
 // BEGIN GENERATED TRANSITION MAPS
 #ifdef KINETIC_TRANSITION_MODE
-float4 transitionPixel(V v):SV_Target {float2 uv=v.uv,uvA=uv,uvB=uv;float weight=extra.y;
+float4 transitionPixel(V v):SV_Target {float2 uv=v.uv,uvA=uv,uvB=uv;float weight=extra.y,glowAmount=0;   // the whole-frame version has no lit edge
 #if KINETIC_TRANSITION_MODE == 1
 bool t0=(1e-06>extra.y);
 float t1=(0.045*row0.x);
@@ -2405,9 +2405,21 @@ float t38=(t0?0.0:t37);
 float t39=(t13?1.0:t38);
 float t40=max(t39,0.0);
 float t41=min(t40,1.0);
+float t42=max(t37,0.0);
+float t43=min(t42,1.0);
+float t44=(1.0-t43);
+float t45=(t43*t44);
+float t46=(t45*1.3);
+float t47=(1.0-extra.y);
+float t48=(t43*t47);
+float t49=(t48*t47);
+float t50=(t49*0.2);
+float t51=(t46+t50);
+float t52=(1.0*t51);
 uvA=float2(t11,t12);
 uvB=float2(t15,t16);
 weight=t41;
+glowAmount=t52;
 #endif
 #if KINETIC_TRANSITION_MODE == 2
 bool t0=(1e-06>extra.y);
@@ -6417,9 +6429,21 @@ float t41=(t0?0.0:t40);
 float t42=(t3?1.0:t41);
 float t43=max(t42,0.0);
 float t44=min(t43,1.0);
+float t45=max(t40,0.0);
+float t46=min(t45,1.0);
+float t47=(1.0-t46);
+float t48=(t46*t47);
+float t49=(t48*1.3);
+float t50=(1.0-extra.y);
+float t51=(t46*t50);
+float t52=(t51*t50);
+float t53=(t52*0.2);
+float t54=(t49+t53);
+float t55=(1.0*t54);
 uvA=float2(t1,t2);
 uvB=float2(t4,t5);
 weight=t44;
+glowAmount=t55;
 #endif
 #if KINETIC_TRANSITION_MODE == 16
 bool t0=(1e-06>extra.y);
@@ -6515,9 +6539,21 @@ float t41=(t0?0.0:t40);
 float t42=(t3?1.0:t41);
 float t43=max(t42,0.0);
 float t44=min(t43,1.0);
+float t45=max(t40,0.0);
+float t46=min(t45,1.0);
+float t47=(1.0-t46);
+float t48=(t46*t47);
+float t49=(t48*1.3);
+float t50=(1.0-extra.y);
+float t51=(t46*t50);
+float t52=(t51*t50);
+float t53=(t52*0.2);
+float t54=(t49+t53);
+float t55=(1.0*t54);
 uvA=float2(t1,t2);
 uvB=float2(t4,t5);
 weight=t44;
+glowAmount=t55;
 #endif
 #if KINETIC_TRANSITION_MODE == 18
 bool t0=(1e-06>extra.y);
@@ -6565,9 +6601,21 @@ float t41=(t0?0.0:t40);
 float t42=(t3?1.0:t41);
 float t43=max(t42,0.0);
 float t44=min(t43,1.0);
+float t45=max(t40,0.0);
+float t46=min(t45,1.0);
+float t47=(1.0-t46);
+float t48=(t46*t47);
+float t49=(t48*1.3);
+float t50=(1.0-extra.y);
+float t51=(t46*t50);
+float t52=(t51*t50);
+float t53=(t52*0.2);
+float t54=(t49+t53);
+float t55=(1.0*t54);
 uvA=float2(t1,t2);
 uvB=float2(t4,t5);
 weight=t44;
+glowAmount=t55;
 #endif
 #if KINETIC_TRANSITION_MODE == 19
 bool t0=(1e-06>extra.y);
@@ -6619,9 +6667,21 @@ float t45=(t0?0.0:t44);
 float t46=(t3?1.0:t45);
 float t47=max(t46,0.0);
 float t48=min(t47,1.0);
+float t49=max(t44,0.0);
+float t50=min(t49,1.0);
+float t51=(1.0-t50);
+float t52=(t50*t51);
+float t53=(t52*1.3);
+float t54=(1.0-extra.y);
+float t55=(t50*t54);
+float t56=(t55*t54);
+float t57=(t56*0.2);
+float t58=(t53+t57);
+float t59=(1.0*t58);
 uvA=float2(t1,t2);
 uvB=float2(t4,t5);
 weight=t48;
+glowAmount=t59;
 #endif
 #if KINETIC_TRANSITION_MODE == 20
 bool t0=(1e-06>extra.y);
@@ -6660,9 +6720,21 @@ float t32=(t0?0.0:t31);
 float t33=(t3?1.0:t32);
 float t34=max(t33,0.0);
 float t35=min(t34,1.0);
+float t36=max(t31,0.0);
+float t37=min(t36,1.0);
+float t38=(1.0-t37);
+float t39=(t37*t38);
+float t40=(t39*1.3);
+float t41=(1.0-extra.y);
+float t42=(t37*t41);
+float t43=(t42*t41);
+float t44=(t43*0.2);
+float t45=(t40+t44);
+float t46=(1.0*t45);
 uvA=float2(t1,t2);
 uvB=float2(t4,t5);
 weight=t35;
+glowAmount=t46;
 #endif
 #if KINETIC_TRANSITION_MODE == 21
 bool t0=(1e-06>extra.y);
@@ -6696,9 +6768,21 @@ float t27=(t0?0.0:t26);
 float t28=(t3?1.0:t27);
 float t29=max(t28,0.0);
 float t30=min(t29,1.0);
+float t31=max(t26,0.0);
+float t32=min(t31,1.0);
+float t33=(1.0-t32);
+float t34=(t32*t33);
+float t35=(t34*1.3);
+float t36=(1.0-extra.y);
+float t37=(t32*t36);
+float t38=(t37*t36);
+float t39=(t38*0.2);
+float t40=(t35+t39);
+float t41=(1.0*t40);
 uvA=float2(t1,t2);
 uvB=float2(t4,t5);
 weight=t30;
+glowAmount=t41;
 #endif
 #if KINETIC_TRANSITION_MODE == 22
 bool t0=(1e-06>extra.y);
@@ -6744,9 +6828,21 @@ float t39=(t0?0.0:t38);
 float t40=(t3?1.0:t39);
 float t41=max(t40,0.0);
 float t42=min(t41,1.0);
+float t43=max(t38,0.0);
+float t44=min(t43,1.0);
+float t45=(1.0-t44);
+float t46=(t44*t45);
+float t47=(t46*1.3);
+float t48=(1.0-extra.y);
+float t49=(t44*t48);
+float t50=(t49*t48);
+float t51=(t50*0.2);
+float t52=(t47+t51);
+float t53=(1.0*t52);
 uvA=float2(t1,t2);
 uvB=float2(t4,t5);
 weight=t42;
+glowAmount=t53;
 #endif
 #if KINETIC_TRANSITION_MODE == 23
 bool t0=(1e-06>extra.y);
@@ -6851,9 +6947,21 @@ float t98=(t0?0.0:t97);
 float t99=(t3?1.0:t98);
 float t100=max(t99,0.0);
 float t101=min(t100,1.0);
+float t102=max(t97,0.0);
+float t103=min(t102,1.0);
+float t104=(1.0-t103);
+float t105=(t103*t104);
+float t106=(t105*1.3);
+float t107=(1.0-extra.y);
+float t108=(t103*t107);
+float t109=(t108*t107);
+float t110=(t109*0.2);
+float t111=(t106+t110);
+float t112=(1.0*t111);
 uvA=float2(t1,t2);
 uvB=float2(t4,t5);
 weight=t101;
+glowAmount=t112;
 #endif
 #if KINETIC_TRANSITION_MODE == 24
 bool t0=(1e-06>extra.y);
@@ -6896,9 +7004,21 @@ float t36=(t0?0.0:t35);
 float t37=(t3?1.0:t36);
 float t38=max(t37,0.0);
 float t39=min(t38,1.0);
+float t40=max(t35,0.0);
+float t41=min(t40,1.0);
+float t42=(1.0-t41);
+float t43=(t41*t42);
+float t44=(t43*1.3);
+float t45=(1.0-extra.y);
+float t46=(t41*t45);
+float t47=(t46*t45);
+float t48=(t47*0.2);
+float t49=(t44+t48);
+float t50=(1.0*t49);
 uvA=float2(t1,t2);
 uvB=float2(t4,t5);
 weight=t39;
+glowAmount=t50;
 #endif
 #if KINETIC_TRANSITION_MODE == 50
 bool t0=(1e-06>extra.y);
@@ -7342,7 +7462,7 @@ weight=t37;
 #endif
 #if KINETIC_TRANSITION_MODE == 60
 bool t0=(1e-06>extra.y);
-float t1=(row0.x*0.04);
+float t1=(row0.x*0.075);
 float t2=(extra.y*3.14159265359);
 float t3=sin(t2);
 float t4=(t1*t3);
@@ -7474,9 +7594,24 @@ float t16=(t0?0.0:t15);
 float t17=(t3?1.0:t16);
 float t18=max(t17,0.0);
 float t19=min(t18,1.0);
+float t20=max(t15,0.0);
+float t21=min(t20,1.0);
+float t22=(1.0-extra.y);
+float t23=(t22-0.0);
+float t24=max(0.0001,0.25);
+float t25=(t23/t24);
+float t26=max(t25,0.0);
+float t27=min(t26,1.0);
+float t28=(t27*t27);
+float t29=(2.0*t27);
+float t30=(3.0-t29);
+float t31=(t28*t30);
+float t32=(t21*t31);
+float t33=(t32*0.4);
 uvA=float2(t1,t2);
 uvB=float2(t4,t5);
 weight=t19;
+glowAmount=t33;
 #endif
 #if KINETIC_TRANSITION_MODE == 63
 bool t0=(1e-06>extra.y);
@@ -7521,9 +7656,21 @@ float t38=(t0?0.0:t37);
 float t39=(t3?1.0:t38);
 float t40=max(t39,0.0);
 float t41=min(t40,1.0);
+float t42=max(t37,0.0);
+float t43=min(t42,1.0);
+float t44=(1.0-t43);
+float t45=(t43*t44);
+float t46=(t45*1.3);
+float t47=(1.0-extra.y);
+float t48=(t43*t47);
+float t49=(t48*t47);
+float t50=(t49*0.2);
+float t51=(t46+t50);
+float t52=(1.0*t51);
 uvA=float2(t1,t2);
 uvB=float2(t4,t5);
 weight=t41;
+glowAmount=t52;
 #endif
 #if KINETIC_TRANSITION_MODE == 64
 bool t0=(1e-06>extra.y);
@@ -7566,9 +7713,21 @@ float t36=(t0?0.0:t35);
 float t37=(t3?1.0:t36);
 float t38=max(t37,0.0);
 float t39=min(t38,1.0);
+float t40=max(t35,0.0);
+float t41=min(t40,1.0);
+float t42=(1.0-t41);
+float t43=(t41*t42);
+float t44=(t43*1.3);
+float t45=(1.0-extra.y);
+float t46=(t41*t45);
+float t47=(t46*t45);
+float t48=(t47*0.2);
+float t49=(t44+t48);
+float t50=(1.0*t49);
 uvA=float2(t1,t2);
 uvB=float2(t4,t5);
 weight=t39;
+glowAmount=t50;
 #endif
 #if KINETIC_TRANSITION_MODE == 65
 bool t0=(1e-06>extra.y);
@@ -7623,9 +7782,21 @@ float t48=(t0?0.0:t47);
 float t49=(t3?1.0:t48);
 float t50=max(t49,0.0);
 float t51=min(t50,1.0);
+float t52=max(t47,0.0);
+float t53=min(t52,1.0);
+float t54=(1.0-t53);
+float t55=(t53*t54);
+float t56=(t55*1.3);
+float t57=(1.0-extra.y);
+float t58=(t53*t57);
+float t59=(t58*t57);
+float t60=(t59*0.2);
+float t61=(t56+t60);
+float t62=(1.0*t61);
 uvA=float2(t1,t2);
 uvB=float2(t4,t5);
 weight=t51;
+glowAmount=t62;
 #endif
 #if KINETIC_TRANSITION_MODE == 66
 bool t0=(1e-06>extra.y);
@@ -7824,9 +7995,21 @@ float t192=(t0?0.0:t191);
 float t193=(t3?1.0:t192);
 float t194=max(t193,0.0);
 float t195=min(t194,1.0);
+float t196=max(t191,0.0);
+float t197=min(t196,1.0);
+float t198=(1.0-t197);
+float t199=(t197*t198);
+float t200=(t199*1.3);
+float t201=(1.0-extra.y);
+float t202=(t197*t201);
+float t203=(t202*t201);
+float t204=(t203*0.2);
+float t205=(t200+t204);
+float t206=(1.0*t205);
 uvA=float2(t1,t2);
 uvB=float2(t4,t5);
 weight=t195;
+glowAmount=t206;
 #endif
 return lerp(image.SampleLevel(sampleImage,saturate(uvA),0),original.SampleLevel(sampleImage,saturate(uvB),0),weight);}
 #endif
@@ -7849,6 +8032,117 @@ float4 placeLayer(V v,bool advanced){
  }
  c.rgb*=c.a;return c;
 }
+// BEGIN GENERATED FACE FILTER
+Texture2D faceMap:register(t2);
+float4 faceTexel(int x, int y) { return faceMap.Load(int3(x, y, 0)); }
+// Tracked face filter arithmetic, shared by the viewer (GLSL) and the exporter (HLSL, converted by
+// scripts/build_face_shader.py). kinetic_cut/face_filters.py holds the same arithmetic in numpy as the reference.
+// The host shader provides: float4 faceTexel(int x, int y) - one texel of the face map, 0..1 per channel.
+#define FACE_GRID 64.0
+#define FACE_MARGIN 0.14
+float faceWord(float2 hl) { return (floor(hl.x * 255.0 + 0.5) * 256.0 + floor(hl.y * 255.0 + 0.5)) / 65535.0; }
+float2 faceCell(int x, int y) { float4 t = faceTexel(x, y); return float2(faceWord(t.rg), faceWord(t.ba)) * 4.0 - 1.5; }
+float2 faceFit(int x) { float4 t = faceTexel(x, 64); return float2(faceWord(t.rg), faceWord(t.ba)) * 16.0 - 8.0; }
+// Chart position -> picture position, with both partial derivatives.
+void faceForward(float2 q, float2 a0, float2 a1, float2 at, out float2 p, out float2 du, out float2 dv) {
+    float2 f = (q + FACE_MARGIN) / (1.0 + 2.0 * FACE_MARGIN) * FACE_GRID - 0.5;
+    if (f.x < 0.0 || f.y < 0.0 || f.x > FACE_GRID - 1.0 || f.y > FACE_GRID - 1.0) {
+        p = float2(dot(a0, q), dot(a1, q)) + at; du = float2(a0.x, a1.x); dv = float2(a0.y, a1.y); return;
+    }
+    int ix = int(clamp(floor(f.x), 0.0, FACE_GRID - 2.0)); int iy = int(clamp(floor(f.y), 0.0, FACE_GRID - 2.0));
+    float2 w = clamp(f - float2(float(ix), float(iy)), 0.0, 1.0);
+    float2 s00 = faceCell(ix, iy); float2 s10 = faceCell(ix + 1, iy); float2 s01 = faceCell(ix, iy + 1); float2 s11 = faceCell(ix + 1, iy + 1);
+    float k = FACE_GRID / (1.0 + 2.0 * FACE_MARGIN);
+    p = lerp(lerp(s00, s10, w.x), lerp(s01, s11, w.x), w.y);
+    du = lerp(s10 - s00, s11 - s01, w.y) * k; dv = lerp(s01 - s00, s11 - s10, w.x) * k;
+}
+// Picture position -> chart position: the rigid guess, then Newton steps on the map.
+float2 faceInverse(float2 p, float2 a0, float2 a1, float2 at) {
+    float det = a0.x * a1.y - a0.y * a1.x; float2 r = p - at;
+    float2 q = float2(a1.y * r.x - a0.y * r.y, -a1.x * r.x + a0.x * r.y) / det;
+    if (q.x <= -FACE_MARGIN || q.y <= -FACE_MARGIN || q.x >= 1.0 + FACE_MARGIN || q.y >= 1.0 + FACE_MARGIN) return q;
+    for (int i = 0; i < 6; i++) {
+        float2 s; float2 du; float2 dv; faceForward(q, a0, a1, at, s, du, dv);
+        float2 e = p - s; float d = du.x * dv.y - dv.x * du.y; if (abs(d) < 0.000000001) d = 0.000000001;
+        q += clamp(float2(dv.y * e.x - dv.x * e.y, -du.y * e.x + du.x * e.y) / d, -0.25, 0.25);
+    }
+    return q;
+}
+float faceFall(float2 q, float2 c, float2 r) { float2 t = (q - c) / r; float d = dot(t, t); return d < 1.0 ? (1.0 - d) * (1.0 - d) : 0.0; }
+float faceGain(float a) { return a > 0.0 ? a / (1.0 + a) * 0.9 : a * 0.7; }
+// Reshape sliders -> where on the chart this pixel takes its colour from, minus q.
+// w0 = face width, jaw width, chin, forehead; w1 = eye spacing, left eye, right eye, nose; w2 = mouth width, mouth height, twist, head size
+float2 faceShift(float2 q, float4 w0, float4 w1, float4 w2) {
+    float2 eyeL = float2(0.343, 0.378); float2 eyeR = float2(0.657, 0.378); float2 nose = float2(0.5, 0.53); float2 mouth = float2(0.5, 0.695);
+    float2 d = float2(0.0, 0.0);
+    d -= (q - eyeL) * faceGain(w1.y) * faceFall(q, eyeL, float2(0.13, 0.105)); d -= (q - eyeR) * faceGain(w1.z) * faceFall(q, eyeR, float2(0.13, 0.105));
+    d -= (q - nose) * faceGain(w1.w) * faceFall(q, nose, float2(0.15, 0.17));
+    float fall = faceFall(q, mouth, float2(0.21, 0.125)); d.x -= (q.x - mouth.x) * faceGain(w2.x) * fall; d.y -= (q.y - mouth.y) * faceGain(w2.y) * fall;
+    d.x -= (q.x - 0.5) * w0.x * 0.35 * faceFall(q, float2(0.5, 0.52), float2(0.85, 0.9));
+    d.x -= (q.x - 0.5) * w0.y * 0.45 * faceFall(q, float2(0.5, 0.88), float2(0.75, 0.38));
+    d.y -= w0.z * 0.08 * faceFall(q, float2(0.5, 0.97), float2(0.5, 0.34)); d.y += w0.w * 0.07 * faceFall(q, float2(0.5, 0.08), float2(0.6, 0.32));
+    d.x += w1.x * 0.05 * (faceFall(q, eyeL, float2(0.17, 0.13)) - faceFall(q, eyeR, float2(0.17, 0.13)));
+    d -= (q - float2(0.5, 0.5)) * faceGain(w2.w) * 0.8 * faceFall(q, float2(0.5, 0.5), float2(1.25, 1.35));
+    float angle = w2.z * 1.3 * faceFall(q, nose, float2(0.6, 0.66)); float c = cos(angle); float s = sin(angle); float2 r = q - nose;
+    d += float2(c * r.x - s * r.y, s * r.x + c * r.y) - r;
+    return d;
+}
+// For one picture position: the chart position (xy), how sure the search is (z) and whether a face was found (w).
+float4 faceLocate(float2 p, out float2 a0, out float2 a1, out float2 at, out float2 s0) {
+    a0 = float2(0.0, 0.0); a1 = float2(0.0, 0.0); at = float2(0.0, 0.0); s0 = p;
+    if (faceTexel(3, 64).r < 0.5) return float4(0.0, 0.0, 0.0, 0.0);
+    a0 = faceFit(0); a1 = faceFit(1); at = faceFit(2);
+    float2 q = faceInverse(p, a0, a1, at); float2 du; float2 dv; faceForward(q, a0, a1, at, s0, du, dv);
+    float size = sqrt(abs(a0.x * a1.y - a0.y * a1.x)) + 0.000001;
+    return float4(q, clamp(2.0 - length(p - s0) / (size * 0.03), 0.0, 1.0), 1.0);
+}
+// One of the four rendered views of a 3D model nearest to the head's yaw and pitch: (sheet position, weight, 0).
+// lay = columns (yaw), rows (pitch), half-size and centre height of a view in pose units. corner = 0 or 1 per axis.
+#define FACE_VIEW_STEP 0.0872664626
+float4 faceView(float2 p, float4 lay, float2 corner) {
+    float2 m0 = faceFit(4); float2 m1 = faceFit(5); float2 anchor = faceFit(6); float2 turn = faceFit(7);
+    float det = m0.x * m1.y - m0.y * m1.x;
+    if (abs(det) < 0.00000001) return float4(0.0, 0.0, 0.0, 0.0);
+    float2 d = p - anchor; float2 v = float2(m1.y * d.x - m0.y * d.y, m0.x * d.y - m1.x * d.x) / det;          // view position: right, up
+    float2 uv = float2(v.x / (2.0 * lay.z) + 0.5, 0.5 - (v.y - lay.w) / (2.0 * lay.z));
+    if (uv.x <= 0.0 || uv.y <= 0.0 || uv.x >= 1.0 || uv.y >= 1.0) return float4(0.0, 0.0, 0.0, 0.0);
+    float2 last = lay.xy - 1.0; float2 f = clamp(turn / FACE_VIEW_STEP + last * 0.5, float2(0.0, 0.0), last);
+    float2 cell = min(floor(f) + corner, last); float2 w = smoothstep(0.38, 0.62, f - floor(f));   // one crisp view most of the time, a short dissolve between
+    float2 weight = lerp(1.0 - w, w, corner);
+    return float4((cell + clamp(uv, 0.004, 0.996)) / lay.xy, weight.x * weight.y, 0.0);
+}
+// Where the reshaped picture takes its colour from (a picture position).
+float2 faceSource(float2 p, float4 where, float2 a0, float2 a1, float2 at, float2 s0, float4 w0, float4 w1, float4 w2, float amount) {
+    if (where.w < 0.5) return p;
+    float2 d = faceShift(where.xy, w0, w1, w2) * amount * where.z;
+    if (dot(d, d) <= 0.0) return p;
+    float2 s1; float2 du; float2 dv; faceForward(where.xy + d, a0, a1, at, s1, du, dv);
+    return clamp(p + (s1 - s0), 0.0, 1.0);
+}
+
+// row0-row2 = reshape sliders, grade = artwork rectangle, direction = amount / artwork on / opacity / blend, extra.zw = clip flipped
+float4 facePixel(V v):SV_Target{
+    float2 p = v.uv; if (extra.z > .5) p.x = 1 - p.x; if (extra.w > .5) p.y = 1 - p.y;
+    float2 a0; float2 a1; float2 at; float2 s0; float4 where = faceLocate(p, a0, a1, at, s0);
+    float2 from = faceSource(p, where, a0, a1, at, s0, row0, row1, row2, direction.x);
+    if (extra.z > .5) from.x = 1 - from.x; if (extra.w > .5) from.y = 1 - from.y;
+    float4 c = samplePixel(from);
+    if (where.w > 0.5 && direction.y > 0.5 && direction.w > 2.5) {
+        float4 o = float4(0, 0, 0, 0);                              // straight alpha views, gathered premultiplied
+        for (int n = 0; n < 4; n++) { float4 view = faceView(p, grade, float2(float(n & 1), float(n >> 1))); if (view.z > 0.0) { float4 s = original.SampleLevel(sampleImage, view.xy, 0); o += float4(s.rgb * s.a, s.a) * view.z; } }
+        o *= direction.z; c.rgb = c.rgb * (1.0 - o.a) + o.rgb;
+    } else if (where.w > 0.5 && direction.y > 0.5) {
+        float2 a = (where.xy - grade.xy) / (grade.zw - grade.xy);
+        if (a.x >= 0.0 && a.y >= 0.0 && a.x <= 1.0 && a.y <= 1.0) {
+            float4 o = original.SampleLevel(sampleImage, a, 0); o.a *= where.z * direction.z;      // straight alpha here
+            if (direction.w < 0.5) c.rgb = lerp(c.rgb, o.rgb, o.a);
+            else if (direction.w < 1.5) c.rgb = lerp(c.rgb, c.rgb * o.rgb, o.a);
+            else c.rgb = saturate(c.rgb + o.rgb * o.a);
+        }
+    }
+    return c;
+}
+// END GENERATED FACE FILTER
 float4 placePixel(V v):SV_Target{return placeLayer(v,false);}
 float4 placeGradePixel(V v):SV_Target{return placeLayer(v,true);}
 )HLSL"
@@ -7861,7 +8155,7 @@ public:
     ComPtr<IMFDXGIDeviceManager> manager;
     ComPtr<ID3D11VideoDevice> video;ComPtr<ID3D11VideoContext> videoContext;
     ComPtr<ID3D11VertexShader> vertex;
-    ComPtr<ID3D11PixelShader> copy,blur,place,matrix,mix,grade,mask,sharp,key,colourGrade,placeGrade,pack,unpack;
+    ComPtr<ID3D11PixelShader> copy,blur,place,matrix,mix,grade,mask,sharp,key,colourGrade,placeGrade,pack,unpack,face;
     std::map<int,ComPtr<ID3D11PixelShader>> creativeShaders;
     std::map<int,ComPtr<ID3D11PixelShader>> transitionShaders;
     ComPtr<ID3D11Buffer> constants;
@@ -7897,6 +8191,10 @@ public:
         target.BlendOp=D3D11_BLEND_OP_ADD;target.SrcBlendAlpha=D3D11_BLEND_ONE;target.DestBlendAlpha=D3D11_BLEND_INV_SRC_ALPHA;target.BlendOpAlpha=D3D11_BLEND_OP_ADD;target.RenderTargetWriteMask=D3D11_COLOR_WRITE_ENABLE_ALL;
         hr(device->CreateBlendState(&bd,&blend),"Create alpha blend");
     }
+    ID3D11PixelShader* faceShader(){
+        if(!face){auto code=compile("facePixel","ps_5_0");hr(device->CreatePixelShader(code->GetBufferPointer(),code->GetBufferSize(),nullptr,&face),"Create face filter shader");}
+        return face.Get();
+    }
     ID3D11PixelShader* creativeShader(int mode){
         if(mode<1||mode>34)throw std::runtime_error("Unknown creative effect mode");
         auto found=creativeShaders.find(mode);if(found!=creativeShaders.end())return found->second.Get();
@@ -7904,12 +8202,15 @@ public:
         hr(device->CreatePixelShader(code->GetBufferPointer(),code->GetBufferSize(),nullptr,&shader),"Create effect shader");
         auto inserted=creativeShaders.emplace(mode,shader);return inserted.first->second.Get();
     }
-    ID3D11PixelShader* transitionShader(int mode){
-        if(mode<1||mode>49)throw std::runtime_error("Unknown paired transition mode");
-        auto found=transitionShaders.find(mode);if(found!=transitionShaders.end())return found->second.Get();
-        auto code=compile(mode>=25?"legacyTransitionPixel":"transitionPixel","ps_5_0",mode,true);ComPtr<ID3D11PixelShader> shader;
+    ID3D11PixelShader* transitionShader(int mode,bool local=false){
+        // Every mode has a version that works inside the clips' own rectangle (legacyTransitionPixel); 1-24 and 50-66
+        // also have a whole-frame version (transitionPixel) for turned clips. 25-49 are rectangle-only.
+        if(mode<1||mode>66)throw std::runtime_error("Unknown paired transition mode");
+        local=local||(mode>=25&&mode<=49);int key=mode+(local?1000:0);
+        auto found=transitionShaders.find(key);if(found!=transitionShaders.end())return found->second.Get();
+        auto code=compile(local?"legacyTransitionPixel":"transitionPixel","ps_5_0",mode,true);ComPtr<ID3D11PixelShader> shader;
         hr(device->CreatePixelShader(code->GetBufferPointer(),code->GetBufferSize(),nullptr,&shader),"Create transition shader");
-        return transitionShaders.emplace(mode,shader).first->second.Get();
+        return transitionShaders.emplace(key,shader).first->second.Get();
     }
     void prepareColourGrade(){
         auto effect=compile("colourGradePixel","ps_5_0");
@@ -7934,14 +8235,14 @@ public:
         hr(device->CreateShaderResourceView(t.image.Get(),nullptr,&t.srv),"Create frame texture view");
         hr(device->CreateRenderTargetView(t.image.Get(),nullptr,&t.rtv),"Create frame target");return t;
     }
-    void draw(Texture& target,Texture& source,ID3D11PixelShader* shader,const Params& params,bool alpha=false,bool reflect=false,Texture* original=nullptr){
+    void draw(Texture& target,Texture& source,ID3D11PixelShader* shader,const Params& params,bool alpha=false,bool reflect=false,Texture* original=nullptr,Texture* third=nullptr){
         context->UpdateSubresource(constants.Get(),0,nullptr,&params,0,0);
         auto buffer=constants.Get();context->VSSetShader(vertex.Get(),nullptr,0);context->PSSetShader(shader,nullptr,0);context->PSSetConstantBuffers(0,1,&buffer);
-        ID3D11ShaderResourceView* views[]={source.srv.Get(),original?original->srv.Get():nullptr};context->PSSetShaderResources(0,2,views);auto sampler=reflect?mirror.Get():clamp.Get();context->PSSetSamplers(0,1,&sampler);
+        ID3D11ShaderResourceView* views[]={source.srv.Get(),original?original->srv.Get():nullptr,third?third->srv.Get():nullptr};context->PSSetShaderResources(0,3,views);auto sampler=reflect?mirror.Get():clamp.Get();context->PSSetSamplers(0,1,&sampler);
         auto rtv=target.rtv.Get();context->OMSetRenderTargets(1,&rtv,nullptr);context->OMSetBlendState(alpha?blend.Get():nullptr,nullptr,0xffffffff);
         D3D11_VIEWPORT viewport{0,0,float(target.width),float(target.height),0,1};context->RSSetViewports(1,&viewport);
         context->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST);context->Draw(3,0);
-        views[0]=views[1]=nullptr;context->PSSetShaderResources(0,2,views);rtv=nullptr;context->OMSetRenderTargets(1,&rtv,nullptr);
+        views[0]=views[1]=views[2]=nullptr;context->PSSetShaderResources(0,3,views);rtv=nullptr;context->OMSetRenderTargets(1,&rtv,nullptr);
     }
     Texture still(const QString& path){
         ComPtr<IWICImagingFactory> factory;hr(CoCreateInstance(CLSID_WICImagingFactory,nullptr,CLSCTX_INPROC_SERVER,IID_PPV_ARGS(&factory)),"Create image decoder");
@@ -8155,7 +8456,7 @@ static int exportJob(const wchar_t* jobPath){
             auto target=gpu.texture(width,height);
             const bool matte=job["matte"].toBool();Texture packed;if(matte)packed=gpu.texture(width,height*2);
             Encoder encoder(gpu,matte?packed:target,job["output"].toString(),unsigned(val(job,"fps_num",60)),unsigned(val(job,"fps_den",1)),unsigned(val(job,"bitrate",15000000)),job["quality"].toString()=="auto",job["codec"].toString()=="h265");
-            std::map<QString,std::unique_ptr<Source>> readers;std::map<QString,Texture> images,unpacked;
+            std::map<QString,std::unique_ptr<Source>> readers;std::map<QString,Texture> images,unpacked,faceMaps;std::map<QString,std::unique_ptr<QFile>> faceTracks;
             std::map<QString,std::vector<Texture>> intermediates;
             std::map<QString,std::pair<Texture,Texture>> blurSurfaces;
             std::map<QString,std::pair<Texture,Texture>> keySurfaces;
@@ -8276,6 +8577,22 @@ static int exportJob(const wchar_t* jobPath){
                             for(int r=0;r<4;r++)for(int c=0;c<4;c++)output[r][c]=float(op[fields[r]].toArray()[c].toDouble());
                             p.row1[3]=float(lw)/float(lh);
                             gpu.draw(surfaces[one],surfaces[active],gpu.creativeShader(int(val(op,"mode"))),p);active=one;
+                        }else if(op["kind"].toString()=="face"){
+                            // One 64x65 face map per output frame of this clip, written by kinetic_cut/face_filters.py.
+                            const int mapWidth=64,mapHeight=65,mapBytes=mapWidth*mapHeight*4;auto track=op["track"].toString();
+                            if(!faceTracks.count(track)){auto file=std::make_unique<QFile>(track);if(!file->open(QIODevice::ReadOnly))throw std::runtime_error("Face tracking data could not be opened");faceTracks.emplace(track,std::move(file));faceMaps.emplace(track,gpu.texture(mapWidth,mapHeight));}
+                            auto& file=*faceTracks.at(track);qint64 count=file.size()/mapBytes;if(count<1)throw std::runtime_error("Face tracking data is empty");
+                            qint64 index=std::clamp<qint64>(qint64(n)-qint64(val(layer,"first_frame")),0,count-1);
+                            if(!file.seek(index*mapBytes))throw std::runtime_error("Face tracking data could not be read");auto bytes=file.read(mapBytes);
+                            if(bytes.size()!=mapBytes)throw std::runtime_error("Face tracking data is incomplete");
+                            gpu.context->UpdateSubresource(faceMaps.at(track).image.Get(),0,nullptr,bytes.constData(),mapWidth*4,0);
+                            Texture* art=nullptr;auto artPath=op["art"].toString();
+                            if(!artPath.isEmpty()){usedImages.insert(artPath);if(!images.count(artPath))images.emplace(artPath,gpu.still(artPath));art=&images.at(artPath);}
+                            const char* fields[]={"w0","w1","w2","rect"};float* output[]={p.row0,p.row1,p.row2,p.grade};
+                            for(int r=0;r<4;r++)for(int c=0;c<4;c++)output[r][c]=float(op[fields[r]].toArray()[c].toDouble());
+                            p.direction[0]=float(val(op,"amount",1));p.direction[1]=art?1.f:0.f;p.direction[2]=float(val(op,"opacity",1));p.direction[3]=float(val(op,"blend"));
+                            p.extra[2]=op["flip_x"].toBool()?1.f:0.f;p.extra[3]=op["flip_y"].toBool()?1.f:0.f;
+                            gpu.draw(surfaces[one],surfaces[active],gpu.faceShader(),p,false,false,art,&faceMaps.at(track));active=one;
                         }else if(op["kind"].toString()=="matrix"){
                             auto rows=op["rows"].toArray();float* output[]={p.row0,p.row1,p.row2};
                             for(int r=0;r<3;r++)for(int c=0;c<3;c++)output[r][c]=float(rows[r].toArray()[c].toDouble());
@@ -8335,12 +8652,15 @@ static int exportJob(const wchar_t* jobPath){
                             auto sample=samples[index].toArray();Params t{};
                             t.box[2]=float(sample[2].toDouble());t.box[3]=float(sample[3].toDouble());
                             t.extra[0]=float(sample[5].toDouble());t.extra[2]=float(sample[15].toDouble());
-                            for(int k=0;k<3;k++){t.row0[k]=float(sample[6+k].toDouble());t.row1[k]=float(sample[9+k].toDouble());t.row2[k]=float(sample[12+k].toDouble());}
+                            for(int k=0;k<3;k++){t.colourSlope[k]=float(sample[6+k].toDouble());t.colourBias[k]=float(sample[9+k].toDouble());t.colourPower[k]=float(sample[12+k].toDouble());}
                             double phase=std::clamp((at-val(pair,"start"))/std::max(.05,val(pair,"duration",1)),0.,1.);auto easing=pair["easing"].toString();
                             if(easing=="Ease In")phase*=phase;else if(easing=="Ease Out")phase=1-(1-phase)*(1-phase);else if(easing=="Smooth S-Curve")phase=phase*phase*(3-2*phase);else if(easing!="Linear")phase=phase<.5?2*phase*phase:1-std::pow(-2*phase+2,2)/2;
-                            t.extra[1]=float(phase);t.grade[0]=phase<.5?1.f:0.f;t.grade[1]=float(std::fmod(phase*2,1.));t.direction[0]=float(width);t.direction[1]=float(height);t.direction[2]=pair["has_a"].toBool()?1.f:0.f;t.direction[3]=pair["has_b"].toBool()?1.f:0.f;
-                            auto values=pair["params"].toArray();for(int k=0;k<4;k++){t.crop[k]=float(values[k].toDouble());t.legacyCropA[k]=float(entry->second.second[k].toDouble());t.legacyCropB[k]=float(uv[k].toDouble());}
-                            gpu.draw(*composed,*entry->second.first,gpu.transitionShader(int(val(pair,"mode"))),t,true,false,ready);
+                            t.extra[1]=float(phase);auto mirror=pair["legacy_mirror"].toArray().at(index).toArray();t.grade[2]=float(mirror.at(0).toDouble());t.grade[3]=float(mirror.at(1).toDouble());t.direction[0]=float(width);t.direction[1]=float(height);t.direction[2]=pair["has_a"].toBool()?1.f:0.f;t.direction[3]=pair["has_b"].toBool()?1.f:0.f;
+                            auto values=pair["params"].toArray();auto colour=pair["colour"].toArray();
+                            for(int k=0;k<3;k++){t.row0[k]=float(values[k].toDouble());t.row1[k]=float(values[k+3].toDouble());t.crop[k]=float(colour[k].toDouble());}
+                            t.row1[3]=t.box[2]/std::max(.000001f,t.box[3]);   // the rectangle's own aspect: maps work inside it
+                            for(int k=0;k<4;k++){t.legacyCropA[k]=float(entry->second.second[k].toDouble());t.legacyCropB[k]=float(uv[k].toDouble());}
+                            gpu.draw(*composed,*entry->second.first,gpu.transitionShader(int(val(pair,"mode")),true),t,true,false,ready);
                             legacySources.erase(entry);continue;
                         }
                         if(!transitionSurfaces.count(id))transitionSurfaces.emplace(id,std::make_pair(gpu.texture(width,height),gpu.texture(width,height)));

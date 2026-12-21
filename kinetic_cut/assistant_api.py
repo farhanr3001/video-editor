@@ -48,7 +48,7 @@ TOOLS=[
     tool('get_editor_guide','Read the bundled neutral MCP manual: connection, tools, units, revisions and jobs. No personal editing preferences or private files. Start here, then get_state and get_capabilities for live context.',{'section':{'type':'string','enum':['all',*GUIDE_SECTIONS],'default':'all'}},readonly=True),
     tool('add_motion_sound_cue','Read a short local sound (up to 60s), trim silent edges, and attach it to a motion composition asynchronously as ONE undo step. No audio timeline lane is added. Source time follows graphic moves/trims/re-time. Event may bind to a layer start/end or selected key time. Poll get_jobs; edit_motion_composition scene_settings.sound_cues edits/removes existing cues.',{'revision':S,'item_id':S,'path':S,'time':N,'gain_db':{'type':'number','minimum':-60,'maximum':0},'event':{'type':'string','enum':['time','layer_start','layer_end','keyframe']},'node_id':S,'channel':S,'key_time':N},('revision','item_id','path','time')),
     tool('motion_sound_job_control','Cancel a sound cue import before it commits. No partial scene edit is applied.',{'job_id':S},('job_id',)),
-    tool('create_edit_contact_sheet','Create timestamped production-compositor review frames and short audio peak/silence checks asynchronously WITHOUT seeking the editor. Snapshot/revision reported. 1–12 timestamps, 160–640px wide. Poll get_jobs, then get_edit_contact_sheet. Does not prove continuous playback or caption speech sync.',{'timestamps':{'type':'array','items':N,'minItems':1,'maxItems':12},'width':{'type':'integer','minimum':160,'maximum':640}},('timestamps',)),
+    tool('create_edit_contact_sheet','Create timestamped production-compositor review frames and short audio peak/silence checks asynchronously WITHOUT seeking the editor. Snapshot/revision reported. 1–12 timestamps, 160–640px wide. Poll get_jobs, then get_edit_contact_sheet. Does not prove continuous playback or caption speech sync.',{'timeline_id':S,'timestamps':{'type':'array','items':N,'minItems':1,'maxItems':12},'width':{'type':'integer','minimum':160,'maximum':640}},('timestamps',)),
     tool('get_edit_contact_sheet','Read a completed review report and its image.',{'job_id':S},('job_id',),readonly=True),
     tool('edit_review_job_control','Cancel a running contact-sheet job. The editor/project remains unchanged.',{'job_id':S},('job_id',)),
     tool('analyze_source_media','Look at and listen to an imported SOURCE video/audio (not the timeline) asynchronously, without touching the project or playhead. kinds: frames (labelled contact sheet of up to 12 source frames: sample=even | shots | loud_moments, or explicit timestamps), audio (loudness curve, silent ranges, unusually loud moments with peak time and rise in dB), shots (scene-change cut times, about 1/12 s precision). Times are source seconds; start/end limit the range (max 1 h). Loud is level only, not meaning: check frames and transcripts. Shot detection is the slow part on long media, so narrow the range or drop it when not needed. Poll get_jobs, then get_source_analysis.',{'media_id':S,'kinds':{'type':'array','items':{'type':'string','enum':['frames','audio','shots']},'minItems':1,'uniqueItems':True},'start':N,'end':N,'sample':{'type':'string','enum':['even','shots','loud_moments']},'count':{'type':'integer','minimum':1,'maximum':12},'timestamps':{'type':'array','items':N,'minItems':1,'maxItems':12},'width':{'type':'integer','minimum':160,'maximum':640},'shot_threshold':{'type':'number','minimum':.1,'maximum':.9}},('media_id',)),
@@ -60,9 +60,10 @@ TOOLS=[
     tool('generate_source_transcripts','Generate a reusable local SOURCE transcript index asynchronously without adding captions or changing edits. Poll get_jobs. Sources must already be imported; repeated/trimmed clips share their source index.',{'media_ids':{'type':'array','items':S,'minItems':1,'maxItems':100},'force':B},('media_ids',)),
     tool('search_transcripts','Search spoken words across indexed imported sources; returns source timestamps, word timings and every matching timeline cut. Missing sources must be generated first. Pagination uses offset/limit. start/end limit results to a source-time range; detail=text returns only media_id, segment, start, end and text (much smaller).',{'query':S,'media_ids':{'type':'array','items':S},'limit':{'type':'integer','minimum':1,'maximum':500},'offset':{'type':'integer','minimum':0},'start':{'type':'number','minimum':0},'end':{'type':'number','minimum':0},'detail':{'type':'string','enum':['full','text']}},readonly=True),
     tool('transcript_job_control','Cancel source transcription. Completed source indexes remain reusable; no timeline edits are made.',{'job_id':S},('job_id',)),
-    tool('get_state','Read current project, revision, selection and task status. section=all (default) returns the project with timeline fields still at their defaults omitted (detail=full restores every field) and captions in compact form (a shared caption_styles table and timed-word counts instead of word timings); captions returns full captions with word timings, optionally limited to start/end timeline seconds (section=all also honours start/end for timeline items and captions); summary omits the project; diagnostics is summary plus the playback/renderer diagnostics block, only needed when debugging playback.',{'section':{'type':'string','enum':['all','summary','diagnostics','captions']},'start':{'type':'number','minimum':0},'end':{'type':'number','minimum':0},'detail':{'type':'string','enum':['compact','full']}},readonly=True),
+    tool('get_state','Read current project, revision, selection and task status. section=all (default) returns the project with timeline fields still at their defaults omitted (detail=full restores every field) and captions in compact form (a shared caption_styles table and timed-word counts instead of word timings); captions returns full captions with word timings, optionally limited to start/end timeline seconds (section=all also honours start/end for timeline items and captions); summary omits the project; diagnostics is summary plus the playback/renderer diagnostics block, only needed when debugging playback.',{'timeline_id':S,'section':{'type':'string','enum':['all','summary','diagnostics','captions']},'start':{'type':'number','minimum':0},'end':{'type':'number','minimum':0},'detail':{'type':'string','enum':['compact','full']}},readonly=True),
     tool('get_capabilities','Discover every editable data field, edit operation, available effect and tool workflow.',readonly=True),
-    tool('apply_edits','Apply an atomic batch as ONE undo step. Requires the revision from get_state. See get_capabilities for operations. All times in seconds.',{'revision':S,'operations':{'type':'array','items':O,'minItems':1,'maxItems':500}},('revision','operations')),
+    tool('timelines','List the project timelines, or duplicate, rename, open or delete one. duplicate copies a timeline (default: the open one) under a new name WITHOUT opening it, so you can build on the copy with timeline_id in get_state, apply_edits, get_timeline_summary and create_edit_contact_sheet while the user keeps editing. open switches the visible editor: only when the user asks. delete removes a closed timeline and cannot be undone.',{'operation':{'type':'string','enum':['list','duplicate','rename','open','delete'],'default':'list'},'timeline_id':S,'name':S}),
+    tool('apply_edits','Apply an atomic batch as ONE undo step. Requires the revision from get_state. Large batches are prepared in the background, so send related operations together. timeline_id edits a timeline that is not open, without showing it (use the revision from get_state with the same timeline_id). See get_capabilities for operations. All times in seconds.',{'timeline_id':S,'revision':S,'operations':{'type':'array','items':O,'minItems':1,'maxItems':500}},('revision','operations')),
     tool('synthesize_dialogue','Synthesize voiceover speech using local neural TTS (Adam Narrator or other voices) and place it directly on the timeline with waveform and caption-ready role="source_audio".',{'text':S,'voice':{'type':'string','default':'adam-narrator'},'start':N,'track':S,'rate':{'type':'integer','minimum':-50,'maximum':50},'pitch':{'type':'integer','minimum':-20,'maximum':20},'gain_db':N},('text',)),
     tool('apply_visual_fx','Apply and configure a Visual FX (Punch Zoom, Camera Shake, Crash Zoom, etc.) with custom parameters on any timeline clip in one call.',{'item_id':S,'effect':S,'properties':O},('item_id','effect')),
     tool('track_object','Analyse a selected source region asynchronously and add an Object Tracking effect as ONE undo step. Requires a current revision and unlocked video/image clip. Region and correction boxes are [x,y,width,height] normalized to the FULL source, before crop. Times are source seconds. No models/downloads. Poll get_jobs; Complete is success. Cancel with tracking_job_control. Censor loss uses Full frame protection by default; unsafe unreviewed censor loss refuses the edit.',
@@ -77,7 +78,7 @@ TOOLS=[
          ('revision','item_id','reference_source_time','region')),
     tool('tracking_job_control','Cancel one running Object Tracking job. No partial trajectory is applied. Poll get_jobs until Cancelled; source files are unchanged.',{'job_id':S,'operation':{'type':'string','enum':['cancel']}},('job_id','operation')),
     tool('apply_transition','Apply and configure a video transition (Cross Dissolve, Dip to Color / White Flash, Wipe Left/Right/Up/Down, Push Left/Right/Up/Down, Slide In/Out, Zoom In, Digital Glitch, etc.) between clips or on an edit cut in one call.',{'name':S,'track':S,'left_item_id':S,'right_item_id':S,'cut_time':N,'duration':N,'alignment':{'type':'string','enum':['center','start','end']},'properties':O},('name',)),
-    tool('add_graphic','Add a vector graphic, motion preset or editable Motion Composition. Preset properties use the fields in get_capabilities.motion_presets; compositions use properties.scene.',{'graphic_type':{'type':'string','enum':['Motion Composition',*MOTION_PRESETS,'Circle','Pointing Arrow','Square','Rectangle','Timer / Countdown','Speech Bubble / Quote Card','Progress Bar','Callout Badge']},'track':S,'start':N,'duration':N,'properties':O},('graphic_type',)),
+    tool('add_graphic','Add a vector graphic, motion preset or editable Motion Composition. Preset properties use the fields in get_capabilities.motion_presets; compositions use properties.scene.',{'graphic_type':{'type':'string','enum':['Motion Composition',*MOTION_PRESETS,'Circle','Pointing Arrow','Square','Rectangle','Timer / Countdown','Speech Bubble / Quote Card','Progress Bar','Callout Badge','Roaming Watermark']},'track':S,'start':N,'duration':N,'properties':O},('graphic_type',)),
     tool('add_story_graphic','Add a ready-made motion graphic template (see get_capabilities.story_templates for names and fields) as an ordinary editable Motion Composition. properties = template fields; duration rescales timing. Returns lint warnings and the scene layer ids to refine with edit_motion_composition.',{'template':S,'properties':O,'track':S,'start':N,'duration':N},('template',)),
     tool('get_motion_composition','Read a composition scene, layer bounds and exact source-time state without seeking playback.',{'item_id':S,'seconds':N},('item_id',),readonly=True),
     tool('get_motion_preview','Render one exact composition frame, including alpha, without seeking or modifying the timeline.',{'item_id':S,'seconds':N,'max_width':{'type':'integer','minimum':160,'maximum':1920}},('item_id',),readonly=True),
@@ -90,7 +91,7 @@ TOOLS=[
     tool('configure_motion_preset','Update an existing motion preset with one undo step. Preserves custom layers and unrelated scene edits. Discover fields using get_capabilities.motion_presets.',{'revision':S,'item_id':S,'properties':O},('revision','item_id','properties')),
     tool('set_caption_style','Apply curated viral subtitle style presets (crime_red, viral_yellow, cyber_cyan, mrbeast_gold, clean_card) or customize font, colors, animation, size, glow, and lower-third position across captions in one call.',{'preset':{'type':'string','enum':['crime_red','viral_yellow','cyber_cyan','mrbeast_gold','clean_card']},'properties':O,'caption_ids':{'type':'array','items':S}}),
     tool('apply_vertical_framing','Format and align clips for 9:16 vertical video shorts: vertically center foreground clips (y=0.5), configure ambient background fill layers (role="background"), and optionally adjust framing scale.',{'mode':{'type':'string','enum':['center_and_fill','fit_width','fill_916']},'foreground_track':S,'background_track':S,'scale':N}),
-    tool('get_timeline_summary','Return a concise structured summary of timeline tracks, clips, in/out timings, audio levels, active effects, subtitle cards, and video transitions.',readonly=True),
+    tool('get_timeline_summary','Return a concise structured summary of timeline tracks, clips, in/out timings, audio levels, active effects, subtitle cards, and video transitions. timeline_id reads one that is not open.',{'timeline_id':S},readonly=True),
     tool('import_media','Index local media asynchronously without duplicating source files. Returns a job ID. Poll get_jobs, then use insert_media in apply_edits.',{'paths':{'type':'array','items':S,'minItems':1,'maxItems':100}},('paths',)),
     tool('download_media','Download video or audio from YouTube, YouTube Shorts, Twitch clips (twitch.tv/<channel>/clip/<id> or clips.twitch.tv/<id>), TikTok, TikTok Sounds, Instagram, or Twitter/X and optionally auto-import into the project media bin.',{'url':S,'mode':{'type':'string','enum':['video','audio'],'default':'video'},'target_res':S,'cookies_path':S,'auto_import':B,'wait':B},('url',)),
     tool('get_jobs','Read import/action jobs and render queue states. Running jobs are complete; finished jobs are compact (large results are omitted) and only the latest `finished` (default 5) are listed. Pass job_id for one job in full. Complete is the only successful render terminal state.',{'job_id':S,'finished':{'type':'integer','minimum':0,'maximum':100}},readonly=True),
@@ -129,7 +130,10 @@ def coerce_numbers(name,args):
 
 
 def revision(project):
-    data=project.to_dict(); data.pop('playhead',None); data.pop('modified_at',None)
+    from .project_timelines import digest
+    # Timelines that are not open keep a remembered digest: hashing them again costs far more than the open one.
+    data=project.to_dict(parked=False); data['other_timelines']=[digest(row,True) for row in project.other_timelines]
+    data.pop('playhead',None); data.pop('modified_at',None)
     for media in data.get('media',[]):
         for derived in ('thumbnail','video_codec','stream_durations'):media.pop(derived,None)    # filled in by background probing; not an edit
     return hashlib.sha256(json.dumps(data,sort_keys=True,allow_nan=False).encode()).hexdigest()[:20]
@@ -172,7 +176,7 @@ def validate(project):
             elif isinstance(value,list):
                 for item in value:types(item)
     types(project)
-    finite_numbers(project.to_dict())
+    finite_numbers(project.to_dict(parked=False))
     for collection in (project.media,project.timeline,project.captions,project.transitions):
         ids=[x.id for x in collection]
         if any(not isinstance(x,str) or not x for x in ids) or len(ids)!=len(set(ids)):raise ValueError('IDs must be unique nonempty strings')
@@ -232,28 +236,42 @@ def update_row(stage,raw,collection,identifier,values):
             target['highlighted_words']=[i for i in previous[2] if i<len(old_words) and i<len(new_words) and clean(old_words[i])==clean(new_words[i])]
 
 
+# These only change stored fields, so any number in a row is applied in one go.
+GUI_OPS={'create_compound'}  # May need fonts and images, which belong to the interface thread.
+FIELD_OPS={'update_many','add','update','remove','settings','subtitle_style'}
+
+
 def edited(project, operations, report=None):
     if not isinstance(operations,list) or not 1<=len(operations)<=500:raise ValueError('Provide 1–500 operations')
     finite_numbers(operations)
     stage=copy.deepcopy(project); created=[]; report=report if report is not None else []
+    # Only the open timeline is edited; carrying the others through every step made large batches take minutes.
+    parked,stage.other_timelines=stage.other_timelines,[]
+    raw=None  # Field edits waiting to be applied together.
+    def fields():
+        nonlocal raw
+        if raw is None:raw=stage.to_dict()
+        return raw
+    def apply_fields():
+        nonlocal raw,stage
+        if raw is not None:raw,stage=None,Project.from_dict(raw)
     from . import bulk_edits
     from .caption_links import follow
     known={i.id for i in stage.timeline}
     def settle():
         # Linked captions take their clips' new places once per finished change.
         nonlocal known
-        follow(stage,known); known={i.id for i in stage.timeline}
+        apply_fields(); follow(stage,known); known={i.id for i in stage.timeline}
     for op in operations:
         kind=op.get('op'); values=op.get('values',{})
+        if kind not in FIELD_OPS and not (kind=='insert_clip' and 'start' in op):apply_fields()
         # These read or move captions by time, so earlier clip edits must have landed.
         if kind in {'move','insert_space','close_gaps','duplicate','ripple_delete_range','link_captions','create_compound'}:settle()
         if kind=='update_many':
             rows=op.get('rows') or [dict(id=i,values=values) for i in op.get('ids') or []]
             if not isinstance(rows,list) or not rows or any(not isinstance(r,dict) or set(r)-{'id','values'} or not isinstance(r.get('values'),dict) for r in rows):
                 raise ValueError('update_many needs ids with values, or rows of {id, values}')
-            raw=stage.to_dict()
-            for row in rows:update_row(stage,raw,op.get('collection','timeline'),row.get('id'),row['values'])
-            stage=Project.from_dict(raw)
+            for row in rows:update_row(stage,fields(),op.get('collection','timeline'),row.get('id'),row['values'])
         elif kind=='move':
             report.append(dict(op='move',**bulk_edits.move(stage,op.get('delta'),op.get('ids') or [],op.get('caption_ids') or [],op.get('from'),op.get('tracks'),op.get('linked',True),op.get('overwrite',False))))
         elif kind=='insert_space':
@@ -283,7 +301,7 @@ def edited(project, operations, report=None):
         elif kind in {'add','update','remove'}:
             collection=op.get('collection')
             if collection not in {'timeline','captions','transitions'}:raise ValueError('Use timeline, captions, or transitions; import source media with import_media')
-            raw=stage.to_dict(); rows=raw[collection]; identifier=op.get('id')
+            rows=fields()[collection]; identifier=op.get('id')
             if kind=='add':
                 identifier=identifier or uid()
                 if collection=='timeline':
@@ -306,11 +324,10 @@ def edited(project, operations, report=None):
                     target=unlocked_row(stage,raw,collection,identifier); rows.remove(target)
                     if collection=='timeline':
                         raw['transitions']=[t for t in raw['transitions'] if identifier not in (t.get('left_item_id'),t.get('right_item_id'))]
-            stage=Project.from_dict(raw)
         elif kind=='settings':
-            raw=stage.to_dict(); merge(raw['settings'],values); stage=Project.from_dict(raw)
+            merge(fields()['settings'],values)
         elif kind=='subtitle_style':
-            raw=stage.to_dict(); merge(raw['subtitle_style'],values); stage=Project.from_dict(raw)
+            merge(fields()['subtitle_style'],values)
         elif kind=='rename_project':stage.name=str(op['name'])
         elif kind=='add_track':
             if op.get('kind') not in {'video','audio'}:raise ValueError('Track kind must be video or audio')
@@ -364,7 +381,7 @@ def edited(project, operations, report=None):
                 crop=asdict(new_item.crop); merge(crop,op['crop']); new_item.crop=Crop(**crop)
             if 'transform' in op and isinstance(op['transform'],dict):
                 transform=asdict(new_item.transform); merge(transform,op['transform']); new_item.transform=Transform(**transform)
-            raw=stage.to_dict(); raw['timeline'].append(asdict(new_item)); created.append(item_id)
+            fields()['timeline'].append(asdict(new_item)); created.append(item_id)
             if op.get('with_audio'):
                 if media.kind!='video' or not media.has_audio:raise ValueError('with_audio needs video media that has an audio stream')
                 audio_track=op.get('audio_track') or next((t for t in stage.audio_tracks if not stage.track_states.get(t,{}).get('locked')),'')
@@ -373,7 +390,6 @@ def edited(project, operations, report=None):
                 raw['timeline'][-1]['link_id']=raw['timeline'][-1]['group_id']=link
                 audio=TimelineItem(audio_id,media.id,audio_track,start,duration,in_point,role='source_audio',gain_db=gain_db,fade_in=fade_in,fade_out=fade_out,link_id=link,group_id=link)
                 raw['timeline'].append(asdict(audio)); created.append(audio_id)
-            stage=Project.from_dict(raw)
         elif kind=='ripple_delete_range':
             from .range_edit import ripple_delete_range
             for number in (op.get('start'),op.get('end')):
@@ -402,7 +418,7 @@ def edited(project, operations, report=None):
             else:
                 for c in raw['captions']:
                     merge(c['style'],preset_dict)
-            stage=Project.from_dict(raw)
+            stage=Project.from_dict(raw); raw=None
             if preset_dict.get('animation')=='smart highlight':
                 from .caption_emphasis import mark_strong_words
                 mark_strong_words([c for c in stage.captions if not caption_ids or c.id in caption_ids])
@@ -426,7 +442,7 @@ def edited(project, operations, report=None):
                     item['transform']['scale']=1.0
                     if item['transform'].get('scale_linked',True):
                         item['transform']['scale_y']=1.0
-            stage=Project.from_dict(raw)
+            stage=Project.from_dict(raw); raw=None
         elif kind=='insert_transition':
             from .transitions import Transition, SUBSECTION_BY_TRANSITION, default_transition_properties
             name=op.get('name','Cross Dissolve')
@@ -462,7 +478,7 @@ def edited(project, operations, report=None):
             trans_id=op.get('id') or uid()
             new_trans=Transition(trans_id,name,category,track,start_t,dur,left_id,right_id,align,props)
             raw=stage.to_dict(); raw['transitions'].append(asdict(new_trans))
-            stage=Project.from_dict(raw); created.append(trans_id)
+            stage=Project.from_dict(raw); raw=None; created.append(trans_id)
         else:raise ValueError('Unknown edit operation: '+str(kind))
     settle()
     validate(stage)
@@ -477,6 +493,7 @@ def edited(project, operations, report=None):
     previous_transitions={t.id:t for t in project.transitions}
     for t in stage.transitions:
         if stage.track_states.get(t.track,{}).get('locked') and (t.id not in previous_transitions or t!=previous_transitions[t.id]):raise ValueError('Destination track is locked')
+    stage.other_timelines=parked
     return stage,created
 
 
@@ -508,17 +525,18 @@ class EditorAPI:
     def call_review_edit(self):
         from .edit_review import structural
         return structural(self.w.project)
-    def call_create_edit_contact_sheet(self,timestamps,width=360):
+    def call_create_edit_contact_sheet(self,timestamps,width=360,timeline_id=''):
         import threading
         from .config import CACHE_DIR
         from .review_frames import create
         from .caption_fonts import load_fonts
         from .ui import Worker
         if getattr(self.w,'_closing',False):raise ValueError('The editor is closing.')
-        if not isinstance(timestamps,list) or not 1<=len(timestamps)<=12 or any(isinstance(t,bool) or not isinstance(t,(int,float)) or not math.isfinite(t) or not 0<=t<self.w.project.duration for t in timestamps):raise ValueError('Choose 1–12 timestamps inside the project.')
+        document=self.document(timeline_id)
+        if not isinstance(timestamps,list) or not 1<=len(timestamps)<=12 or any(isinstance(t,bool) or not isinstance(t,(int,float)) or not math.isfinite(t) or not 0<=t<document.duration for t in timestamps):raise ValueError('Choose 1–12 timestamps inside the project.')
         if not isinstance(width,int) or not 160<=width<=640:raise ValueError('Review width must be 160–640.')
         if any(j.get('review') and j['state'] in ('Running','Cancelling') for j in self.jobs.values()):raise ValueError('A contact sheet is already running.')
-        load_fonts(); snapshot=copy.deepcopy(self.w.project); settings=copy.deepcopy(self.w.settings); cancel=threading.Event()
+        load_fonts(); snapshot=copy.deepcopy(document); settings=copy.deepcopy(self.w.settings); cancel=threading.Event()
         job=self.new_job('Edit contact sheet'); job.update(review=True,revision=revision(snapshot),cancellable=True,progress=0)
         if not hasattr(self,'_review_cancels'):self._review_cancels={}
         self._review_cancels[job['id']]=cancel
@@ -649,23 +667,73 @@ class EditorAPI:
         if self.w.delivery.running:raise ValueError('Wait for the active render or cancel it before editing')
         from .workspace import set_page
         if self.w.current_page:set_page(self.w,0)
+    def document(self,timeline_id=None):
+        """The open timeline, or a detached project holding one that is not open."""
+        project=self.w.project
+        if not timeline_id or timeline_id==project.active_timeline_id:return project
+        row=next((r for r in project.other_timelines if r['id']==timeline_id),None)
+        if row is None:raise ValueError('Unknown timeline_id; use timelines to list them.')
+        result=Project.from_dict(dict(row['data'],active_timeline_id=row['id'],timeline_name=row['name'],timeline_number=row['number']))
+        result.media=copy.deepcopy(list(project.media)); result.name=project.name; result.path=project.path; result.created_at=project.created_at
+        return result
+    def moving(self):
+        return getattr(self.w.timeline,'drag_mode','') not in ('','playhead','pan','marquee')
+    def outside_compound(self):
+        if getattr(getattr(self.w,'compounds',None),'stack',[]):raise ValueError('A compound clip is open. Return to the main timeline first.')
+    def parked_changed(self):
+        """Closed timelines changed: keep the open one's undo steps, recovery and lists in step."""
+        w=self.w; rows=w.project.other_timelines; w.project.modified_at=time.time()
+        for snapshot in w._history:snapshot.other_timelines=list(rows)
+        w.timeline_sessions.sync()
+        if hasattr(w,'autosave_debounce_timer'):w.autosave_debounce_timer.start()
+    def call_timelines(self,operation='list',timeline_id='',name=''):
+        from . import project_timelines as T
+        w=self.w; project=w.project
+        if operation!='list':self.outside_compound()
+        known={row['id'] for row in T.choices(project)}; target=timeline_id or project.active_timeline_id
+        if target not in known:raise ValueError('Unknown timeline_id; use timelines to list them.')
+        created=''
+        if operation=='duplicate':
+            w.flush_text_edit()
+            # While the user is dragging, copy the last finished state rather than a half-moved clip.
+            source=w._history[w._history_index] if self.moving() and w._history_index>=0 else project
+            label=next(row['name'] for row in T.choices(project) if row['id']==target)
+            row=T.capture(source) if target==project.active_timeline_id else next(r for r in project.other_timelines if r['id']==target)
+            if not name.strip():
+                used={r['name'].casefold() for r in T.choices(project)}; name=label[:100]+' copy'; number=2
+                while name.casefold() in used:name=f'{label[:100]} copy {number}'; number+=1
+            created=uid()
+            copied=T.Parked(id=created,name=T.validated_name(project,name),number=max(r['number'] for r in T.choices(project))+1,data=row['data'])
+            project.other_timelines=project.other_timelines+[copied]; self.parked_changed()
+        elif operation=='rename':
+            T.rename(project,target,name); self.parked_changed()
+        elif operation=='open':
+            self.editing()
+            if self.moving():raise ValueError('The user is moving something right now. Try again in a moment.')
+            w.timeline_sessions.switch(target)
+        elif operation=='delete':
+            if not timeline_id:raise ValueError('delete needs timeline_id')
+            T.remove(project,{target}); w.timeline_sessions.banks.pop(target,None); self.parked_changed()
+        elif operation!='list':raise ValueError('Use list, duplicate, rename, open or delete')
+        return dict(timelines=[T.summary(w.project,row['id']) for row in T.choices(w.project)],**(dict(created_id=created) if created else {}))
     def install(self,stage):
         self.w.commit_history(); self.w._restoring=True
         try:self.w.set_project(stage)
         finally:self.w._restoring=False
         self.w.model_changed()
-    def call_get_state(self,section='all',start=None,end=None,detail='compact'):
-        w=self.w
-        result=dict(name=w.project.name,revision=revision(w.project),playhead=w.project.playhead,duration=w.project.duration,
+    def call_get_state(self,section='all',start=None,end=None,detail='compact',timeline_id=''):
+        w=self.w; document=self.document(timeline_id)
+        result=dict(name=document.name,timeline_id=document.active_timeline_id,timeline=document.timeline_name,open=document is w.project,revision=revision(document),playhead=document.playhead,duration=document.duration,
             selected_ids=sorted(w.timeline.selected_ids),caption_ids=sorted(w.timeline.selected_caption_ids),
-            selected_transition_id=getattr(w.timeline,'selected_transition_id',''),hidden_tracks=w.project.hidden_tracks(),
+            selected_transition_id=getattr(w.timeline,'selected_transition_id',''),hidden_tracks=document.hidden_tracks(),
             background_tasks=sum(not getattr(job,'maintenance',False) for job in w._workers),page={0:'Edit',1:'Deliver'}.get(w.current_page,'Edit'),jobs=self.call_get_jobs())
         if section not in ('all','summary','diagnostics','captions'):raise ValueError('Unknown state section; use all, summary, diagnostics or captions.')
         for bound in (start,end):
             if bound is not None and (isinstance(bound,bool) or not isinstance(bound,(int,float)) or bound<0):raise ValueError('start and end are nonnegative timeline seconds')
         if detail not in ('compact','full'):raise ValueError('detail must be compact or full')
         if section=='all':
-            project=w.project.to_dict(); styles=[]
+            project=document.to_dict(parked=False); project.pop('other_timelines',None); styles=[]
+            project['timelines_note']='Use the timelines tool to list or copy timelines; pass timeline_id to read one that is not open.'
             for row in project['timeline']:
                 if row.get('hidden_captions'):row['hidden_captions']=len(row['hidden_captions'])  # Trimmed away with the clip.
             if start is not None or end is not None:
@@ -685,7 +753,7 @@ class EditorAPI:
             project['captions_note']='Compact: style_id indexes caption_styles; use get_state section=captions for full captions with word timings.'
             result['project']=project
         if section=='captions':
-            full=w.project.to_dict(); styles=[]; rows=[]
+            full=document.to_dict(parked=False); styles=[]; rows=[]
             for caption in full['captions']:
                 if (start is None or caption['end']>start) and (end is None or caption['start']<end):
                     style=caption.pop('style')
@@ -750,13 +818,41 @@ class EditorAPI:
                 analysis='Model-free, asynchronous local region tracking. Sample rate 1–60 fps, 10,000 samples / 1 MiB maximum. Includes forward/backward tracking and manual source-time corrections. Image clips use static/manual regions. Rotation is an appearance property, not automatically tracked.',
                 workflow='Read get_state revision. Submit track_object; poll get_jobs. Only Complete changes the project, as one undo step. Changed/locked/closed projects reject late results. No silent downloads. Censor losses require Full frame protection; fresh analysis resets loss review.'),
             guidance='Use inspect_ui/ui_control for all remaining inspector, effects, captions, optional analysis, Power Bin and menu workflows. These use the same controls as the user. Dialogs may require another ui_control call. Models are not downloaded silently. apply_edits is atomic; inspect updated state after every batch.')
-    def call_apply_edits(self,revision,operations):
-        self.editing()
-        if revision!=globals()['revision'](self.w.project):raise ValueError('Project changed. Refresh get_state before editing.')
-        details=[]; stage,created=edited(self.w.project,operations,details); self.install(stage)
-        result=dict(revision=globals()['revision'](stage),created_ids=created,undoable=True)
+    def call_apply_edits(self,revision,operations,timeline_id=''):
+        return self.finish_edits(self.prepare_edits(self.begin_edits(revision,operations,timeline_id)))
+    # The connection runs these three apart: begin and finish on the interface thread, prepare beside it.
+    def begin_edits(self,revision,operations,timeline_id=''):
+        parked=bool(timeline_id) and timeline_id!=self.w.project.active_timeline_id
+        if parked:
+            self.outside_compound()
+            if isinstance(operations,list) and any(isinstance(op,dict) and op.get('op') in ('create_compound','rename_compound','rename_project') for op in operations):
+                raise ValueError('Compounds and the project name are shared by every timeline: open the timeline before changing them.')
+        else:self.editing()
+        source=self.document(timeline_id)
+        if revision!=globals()['revision'](source):raise ValueError('Project changed. Refresh get_state before editing.')
+        row=next((r for r in self.w.project.other_timelines if r['id']==timeline_id),None) if parked else None
+        return dict(operations=operations,source=source if parked else copy.deepcopy(source),row=row,project=self.w.project,stamp=self.w.project.__dict__.get('_edit_revision',0))
+    @staticmethod
+    def prepare_edits(task):
+        details=[]; stage,created=edited(task['source'],task['operations'],details)
+        result=dict(revision=revision(stage),created_ids=created,undoable=True)
         if details:result['details']=details
-        return result
+        return dict(task,stage=stage,result=result)
+    def finish_edits(self,task):
+        w=self.w; stage=task['stage']
+        if task['row'] is None:
+            if w.project is not task['project'] or w.project.__dict__.get('_edit_revision',0)!=task['stamp'] or self.moving():
+                raise ValueError('The user edited the timeline meanwhile, so nothing was changed. Refresh get_state and try again.')
+            self.editing(); self.install(stage); return task['result']
+        from . import project_timelines as T
+        self.outside_compound(); old=task['row']; project=w.project
+        if not any(r is old for r in project.other_timelines):raise ValueError('That timeline changed or was opened meanwhile, so nothing was changed. Refresh get_state and try again.')
+        fresh=T.Parked(id=old['id'],name=old['name'],number=old['number'],data=T.capture(stage)['data'])
+        # Opening the timeline later must still offer Undo for this edit.
+        bank=w.timeline_sessions.banks.setdefault(old['id'],dict(history=[task['source'].active_snapshot()],index=0,view={}))
+        bank['history']=(bank['history'][:bank['index']+1]+[stage.active_snapshot()])[-100:]; bank['index']=len(bank['history'])-1
+        project.other_timelines=[fresh if r is old else r for r in project.other_timelines]
+        self.parked_changed(); return dict(task['result'],timeline_id=old['id'])
     def call_synthesize_dialogue(self,text,voice='adam-narrator',start=None,track=None,rate=0,pitch=0,gain_db=0.0):
         self.editing()
         if not text or not str(text).strip():raise ValueError('Dialogue text cannot be empty')
@@ -1020,8 +1116,8 @@ class EditorAPI:
     def call_configure_motion_preset(self,revision,item_id,properties):
         from .motion_presets import update
         return self._motion_edit(revision,item_id,lambda data:update(data,properties))
-    def call_get_timeline_summary(self):
-        p=self.w.project
+    def call_get_timeline_summary(self,timeline_id=''):
+        p=self.document(timeline_id)
         def lane(track):
             state=p.track_states.get(track,{})
             return {'track':track,'name':p.track_names.get(track,track),'locked':bool(state.get('locked')),'hidden':p.is_hidden(track)}
@@ -1230,7 +1326,7 @@ class EditorAPI:
         def finish(items):
             if cancel.is_set() or getattr(self.w,'_closing',False):return
             if project is not self.w.project:job.update(state='Failed',error='Project changed during import; retry in the intended project'); return
-            self.w.media_added(items)
+            self.w.media_added(items,pool_only=True)
             from .media_insert import source_key
             job.update(state='Complete',media_ids=[m.id for m in project.media if source_key(m.path) in {source_key(p) for p in paths}])
         def finished():
@@ -1273,7 +1369,7 @@ class EditorAPI:
             if cancelled():mark_cancelled(); return
             res,probe_item=payload; media_id=None
             if probe_item is not None and project is self.w.project:
-                self.w.media_added([probe_item]); media_id=probe_item.id
+                self.w.media_added([probe_item],pool_only=True); media_id=probe_item.id
             result_box['data']=dict(ok=True,path=res['path'],name=res['name'],title=res.get('title',''),mode=res['mode'],
                                     size_bytes=res.get('size_bytes',0),media_id=media_id,imported=bool(media_id))
             job.update(state='Complete',**result_box['data'])
@@ -1440,7 +1536,8 @@ class EditorAPI:
         QTimer.singleShot(0,invoke); return dict(job)
     def call_inspect_ui(self):
         self.targets={}; result=[]
-        roots=[self.w]+[x for x in QApplication.topLevelWidgets() if isinstance(x,QDialog) and x.isVisible() and x.window() is not self.w]
+        from .qt_threads import app_widgets
+        roots=[self.w]+[x for x in app_widgets(top_level=True) if isinstance(x,QDialog) and x.isVisible() and x.window() is not self.w]
         seen=set()
         for root in roots:
             for obj in [root]+root.findChildren(QAction)+root.findChildren(QWidget):

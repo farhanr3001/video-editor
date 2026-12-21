@@ -41,11 +41,27 @@ def peak_images(samples):
     return result
 
 
+def resize_preview(project,items,resized):
+    """The clips to draw while `resized` clips are being dragged by an edge.
+
+    Returns `items` with the clips under a resized clip cut back, as the release will
+    leave them. Nothing in the project changes: the few clips concerned are copied.
+    """
+    cutters=[i for i in items if i.id in resized]
+    near=[i for i in items if i.id in resized or any(c.track==i.track and i.start<c.start+c.duration and c.start<i.start+i.duration for c in cutters)]
+    if not near:return list(items)
+    chosen={id(i) for i in near};staged=copy.copy(project)
+    # A throwaway holding only those clips: no captions to index, and no transitions, whose
+    # clip references the overwrite would otherwise rewrite on the real project's objects.
+    staged.captions=[];staged.transitions=[];staged.timeline=copy.deepcopy(near);staged.overwrite(resized)
+    return [i for i in items if id(i) not in chosen]+list(staged.timeline)
+
+
 class GpuTimeline(Surface):
     def __init__(self,timeline):
         super().__init__(timeline,'GpuTimeline.qml',timeline.viewport())
         self.timeline=timeline;self.nodes=OrderedDict();self.lanes={};self.waveforms={};self.wave_pending={}
-        self.wave_executor=None;self.refresh_ms=0.;self.visible_count=0;self.updates=0;self.project_id=None
+        self.wave_executor=None;self.refresh_ms=0.;self.visible_count=0;self.updates=0;self.light_updates=0;self.shown_keys=set();self.state=None;self.project_id=None
         self.timer=QTimer(self);self.timer.setSingleShot(True);self.timer.timeout.connect(self.refresh)
         from .qt_native import LIB
         from .qt_native import NativeClips
@@ -108,6 +124,8 @@ class GpuTimeline(Surface):
         if changed:self.schedule()
     def refresh(self):
         if self.closed:return
+        with self.timeline.layout_frame():self._refresh()
+    def _refresh(self):
         started=time.perf_counter();t=self.timeline;p=t.project;viewport=t.viewport()
         area=QRect(t.LABEL_WIDTH+1,t.RULER_HEIGHT+1,max(1,viewport.width()-t.LABEL_WIDTH-12),max(1,viewport.height()-t.RULER_HEIGHT-1))
         self.geometry(QRect(0,0,max(1,viewport.width()-12),max(1,viewport.height())))
@@ -143,8 +161,8 @@ class GpuTimeline(Surface):
         chosen_captions=frozenset(t.shown_captions())
         signature=(id(p),p.__dict__.get('_edit_revision',0),t._paint_generation,zoom_band,viewport.size(),
                    t.video_scroll.value(),t.audio_scroll.value(),t.subtitle_scroll.value(),
-                   frozenset(t.selected_ids),t.selected_id,chosen_captions,
-                   t.hover_id,t.drag_mode,tuple((i.id,i.start,i.duration,i.track) for i in t.move_preview+t.incoming_preview),
+                   chosen_captions,t.read_only,
+                   t.drag_mode,tuple((i.id,i.start,i.duration,i.track) for i in t.move_preview+t.incoming_preview),
                    tuple((c.id,c.start,c.end) for c in t.caption_preview),repr(t.effect_hover),repr(t.transition_hover),
                    frozenset(t.retime_ids),repr(t.section_track_heights),t.provisional_track,repr(p.track_states),repr(pal),
                    tuple((m,record[0]) for m,record in self.waveforms.items()))
@@ -152,8 +170,19 @@ class GpuTimeline(Surface):
         coverage=getattr(self,'coverage',None)
         if (signature==getattr(self,'signature',None) and coverage
                 and coverage[0]<=visible_left and visible_right<=coverage[1]):
+            # Same clips in the same places: a hover or a selection changes two
+            # flags on the clips concerned, not every clip on screen.
+            state=(frozenset(t.selected_ids),t.hover_id);before=getattr(self,'state',None)
+            if before is not None and state!=before:
+                self.state=state;chosen=not t.read_only
+                for identifier in (state[0]^before[0])|{state[1],before[1]}:
+                    node=self.nodes.get(identifier)
+                    if node is not None and identifier in self.shown_keys:
+                        self.properties(node,dict(selected=identifier in state[0] and chosen,hovered=identifier==state[1]))
+                if self.native_clips:self.native_clips.publish(self.nodes.values())
+                self.light_updates+=1
             self.refresh_ms=(time.perf_counter()-started)*1000;return
-        self.signature=signature;self.updates+=1
+        self.signature=signature;self.updates+=1;self.state=(frozenset(t.selected_ids),t.hover_id)
         shown_lanes=set()
         for track in t.tracks():
             lane=t.track_rect(track);section=t.section_rect(track)
@@ -169,19 +198,30 @@ class GpuTimeline(Surface):
         self.coverage=(left,right)
         items=p.runtime_index.query('timeline',left,right)
         if t.drag_mode in ('trim_left','trim_right','retime_left','retime_right'):
-            staged=copy.copy(p);staged.timeline=copy.deepcopy(items);staged.overwrite(t.snapshots);items=staged.timeline
+            # Show what the resized clip will cover. Only the clips under it can change, so
+            # stage those: copying and re-indexing every clip on screen at each mouse step
+            # made resizing crawl on a timeline full of cuts.
+            items=resize_preview(p,items,t.snapshots)
         shown=set();link_counts=p.runtime_index.link_counts
+        from .missing_media import unavailable,label
+        # Lane geometry is the same for every clip on a layer: work it out once per
+        # layer, not once per clip (this loop runs for every clip on screen whenever
+        # something moves).
+        origin=t.x_for_time(0.);scale=t.pixels_per_second;top=area.top();geometry={}
         for ordinal,item in enumerate(list(items)+t.move_preview+t.incoming_preview):
             if item.track not in shown_lanes:continue
             ghost=getattr(item,'_drag_ghost',False)
             if t.move_preview and item.id in t.snapshots and not ghost and not t.alt_drag:continue
             media=(t.incoming_plan if getattr(item,'_incoming',False) else p).media_by_id(item.media_id)
-            track_rect=t.track_rect(item.track);lane=t.item_rect(item,track_rect);section=t.section_rect(item.track)
-            if not lane.intersects(section):continue
+            layer=geometry.get(item.track)
+            if layer is None:
+                track_rect=t.track_rect(item.track);section=t.section_rect(item.track)
+                layer=geometry[item.track]=(track_rect.isNull(),section,track_rect.y()+3,track_rect.height()-6,section.top()-top,section.bottom()-top)
+            hidden,section,lane_y,lane_height,section_top,section_bottom=layer
+            if hidden or not QRectF(origin+item.start*scale,lane_y,max(5,item.duration*scale),lane_height).intersects(section):continue
             key=('ghost:' if ghost else 'incoming:' if getattr(item,'_incoming',False) else '')+item.id
             obj=self._node(key);obj.setVisible(True);obj.setZ(ordinal)
             audio=item.track in p.audio_tracks
-            from .missing_media import unavailable,label
             offline=unavailable(media,item)
             name=(label(media,item) if offline else 'Graphic · '+(item.graphic_type or 'Shape') if item.role=='graphic' else item.title_text if item.role=='title' else media.name if media else 'Offline')
             thumbnail=''
@@ -196,18 +236,21 @@ class GpuTimeline(Surface):
                 sourceIn=item.in_point,sourceSpeed=item.speed,gain=10**(item.gain_db/20),fadeIn=item.fade_in,fadeOut=item.fade_out,
                 retime=item.id in t.retime_ids,linked=bool(group and link_counts.get(group,0)>1),hasEffects=bool(item.effects),
                 effectLabel='+ '+t.effect_hover[0] if t.effect_hover and t.effect_hover[1]==item.id else '',
-                laneY=lane.y()-area.top(),laneHeight=lane.height(),sectionTop=section.top()-area.top(),sectionBottom=section.bottom()-area.top())
+                laneY=lane_y-top,laneHeight=lane_height,sectionTop=section_top,sectionBottom=section_bottom)
             color='#510b0e' if offline else '#326951' if audio else '#6d4a8e' if item.role=='graphic' else '#b9b097' if item.role=='title' else '#3c6c90'
             properties['color']=color
             self.properties(obj,properties)
             shown.add(key)
         captions=t.caption_painted if t.caption_painted is not None else p.runtime_index.query('captions',left,right)
+        if captions:
+            track_rect=t.track_rect('subtitle_1');section=t.section_rect('subtitle_1')
+            lane_y=track_rect.y()+7;lane_height=track_rect.height()-14;section_top=section.top()-top;section_bottom=section.bottom()-top
+            if track_rect.isNull():captions=()
         for caption in captions:
-            lane=t.caption_rect(caption);section=t.section_rect('subtitle_1')
-            if not lane.intersects(section):continue
+            if not QRectF(origin+caption.start*scale,lane_y,max(5,(caption.end-caption.start)*scale),lane_height).intersects(section):continue
             key='caption:'+caption.id;obj=self._node(key);obj.setVisible(True);obj.setZ(10000)
-            for name,value in dict(startTime=caption.start,duration=caption.end-caption.start,selected=caption.id in chosen_captions,
-                label=caption.text,caption=True,color='#b9b097',laneY=lane.y()-area.top(),laneHeight=lane.height(),sectionTop=section.top()-area.top(),sectionBottom=section.bottom()-area.top()).items():self.properties(obj,{name:value})
+            self.properties(obj,dict(startTime=caption.start,duration=caption.end-caption.start,selected=caption.id in chosen_captions,
+                label=caption.text,caption=True,color='#b9b097',laneY=lane_y-top,laneHeight=lane_height,sectionTop=section_top,sectionBottom=section_bottom))
             shown.add(key)
         for transition in (() if self.native_clips else p.runtime_index.query('transitions',left,right)):
             lane=t.transition_rect(transition);section=t.section_rect(transition.track)
@@ -223,7 +266,7 @@ class GpuTimeline(Surface):
             if len(self.nodes)<=max(2048,len(shown)):break
             if key not in shown:self.nodes.pop(key).deleteLater()
         if self.native_clips:self.native_clips.publish(self.nodes.values())
-        self.visible_count=len(shown);self.refresh_ms=(time.perf_counter()-started)*1000
+        self.shown_keys=shown;self.visible_count=len(shown);self.refresh_ms=(time.perf_counter()-started)*1000
     def _headers(self,pal,area):
         t=self.timeline;p=t.project
         signature=(t.viewport().size(),t.video_scroll.value(),t.audio_scroll.value(),t.subtitle_scroll.value(),

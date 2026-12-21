@@ -26,9 +26,9 @@ class FaceFilterCategoryTests(unittest.TestCase):
                 (entries if identity else headings).append(item.text())
             self.assertEqual(headings,list(FACE_FILTER_SUBSECTIONS))
             self.assertEqual(entries,grouped)
-            browser.search.setText('glasses')
+            browser.search.setText('pixel glasses')
             self.assertEqual([browser.list.item(i).text() for i in range(browser.list.count())],
-                             ['Glasses','AR Pixel Glasses'])
+                             ['Glasses','Pixel Glasses'])
         finally:
             window.close()
 

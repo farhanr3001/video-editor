@@ -188,7 +188,7 @@ class DistributionTests(unittest.TestCase):
                 dialog.component_rows['vocals'][0].setChecked(True)
                 from PySide6.QtWidgets import QMessageBox
                 with patch.object(QMessageBox,'question',return_value=QMessageBox.Yes),patch.object(QMessageBox,'information'):
-                    dialog.clear_selected()
+                    dialog.clear_selected();self.assertTrue(dialog.wait_for_clear())
                 self.assertFalse(root.exists());self.assertFalse(dialog.component_rows['vocals'][0].isEnabled())
                 dialog.close()
         window.close();window.deleteLater();app.processEvents()

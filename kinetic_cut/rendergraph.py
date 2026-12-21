@@ -78,7 +78,7 @@ def command(project,output,preset,burn_captions=True,hardware="Auto",ffmpeg="ffm
         has_vfx=any((e.get("category")=="Visual FX" or e.get("name") in VISUAL_FX_SET) and e.get("enabled",True) for e in item.effects)
         vfx_item=item
         if has_vfx:
-            synth=visual_fx_synthetic_keyframes(item)
+            synth=visual_fx_synthetic_keyframes(item,project=project)
             if synth:
                 vfx_item=copy.copy(item)
                 vfx_item.keyframes={**synth,**(item.keyframes or {})}
@@ -101,9 +101,6 @@ def command(project,output,preset,burn_captions=True,hardware="Auto",ffmpeg="ffm
         from .vision_effects import active as vision_active
         from .tracking_effect import active as tracking_active
         processed=(prepared or {}).get(item.id)
-        from .enhance import active as enhance_active
-        enhanced=bool(enhance_active(item))
-        if enhanced and not processed:raise ValueError('AI Enhance must be prepared before building the render command.')
         if vision_active(item) and not processed:raise ValueError('Face/background effects must be prepared before building the render command.')
         if tracking_active(item) and not processed:raise ValueError('Object tracking effects must be analysed and prepared before building the render command.')
         from .chroma import NAMES
@@ -127,11 +124,10 @@ def command(project,output,preset,burn_captions=True,hardware="Auto",ffmpeg="ffm
                 source=names.pop(0); shared_sources[shared]=names
         pixels_baked=False
         from .finishing_effects import CONTROLS as FINISHING_CONTROLS
-        finishing=not enhanced and item.role!='background' and any(e.get('enabled',True) and e.get('name') in FINISHING_CONTROLS for e in item.effects)
+        finishing=item.role!='background' and any(e.get('enabled',True) and e.get('name') in FINISHING_CONTROLS for e in item.effects)
         lw,lh=_target_size(item,media,width,.92 if item.role=="facecam" else 1.,height)
         def pixel_stack(label,effect_clock):
             for en,effect in enumerate(item.effects):
-                if enhanced:continue
                 if not effect.get("enabled",True):continue
                 from .effects import MATRICES, color_filter
                 if effect.get("name") in MATRICES:
@@ -229,11 +225,11 @@ def command(project,output,preset,burn_captions=True,hardware="Auto",ffmpeg="ffm
                     rx,ry,rw,rh,lw,lh,ox,oy=region
                     chain=f"null{_flip_filter(item)},crop={rw}:{rh}:{rx}:{ry},scale={lw}:{lh},format={pixel_format}"
         from .chroma import NAMES,filter_string
-        keys=[filter_string(effect) for effect in item.effects if not enhanced and not pixels_baked and effect.get("enabled",True) and effect.get("name") in NAMES]
+        keys=[filter_string(effect) for effect in item.effects if not pixels_baked and effect.get("enabled",True) and effect.get("name") in NAMES]
         if keys:chain=",".join(keys)+","+chain
-        if item.grayscale and not enhanced and not pixels_baked:chain+=",hue=s=0"
-        if not enhanced and not pixels_baked and (abs(item.brightness)>.0001 or abs(item.contrast-1)>.0001 or abs(item.saturation-1)>.0001):chain+=f",eq=brightness={item.brightness:.5f}:contrast={item.contrast:.5f}:saturation={item.saturation:.5f}"
-        if item.sharpen>.0001 and not enhanced and not pixels_baked:
+        if item.grayscale and not pixels_baked:chain+=",hue=s=0"
+        if not pixels_baked and (abs(item.brightness)>.0001 or abs(item.contrast-1)>.0001 or abs(item.saturation-1)>.0001):chain+=f",eq=brightness={item.brightness:.5f}:contrast={item.contrast:.5f}:saturation={item.saturation:.5f}"
+        if item.sharpen>.0001 and not pixels_baked:
             amount=min(5,max(0,item.sharpen*2)); chain+=f",unsharp=5:5:{amount:.4f}:5:5:0"
         if item.colour_grade and not pixels_baked:
             chain+=','+grade_filter(item.colour_grade,'yuv420p' if opaque and item.role!='background' else 'rgba')

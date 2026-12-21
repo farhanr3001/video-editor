@@ -46,7 +46,10 @@ class PreviewHandleFeedbackTests(unittest.TestCase):
                 role='normal' if name=='media' else 'graphic',graphic_type='' if name=='media' else name,
                 graphic_data={} if name=='media' else default_graphic_data(name))
             media=[MediaItem('m',self.image_path,'image','fixture',5,1920,1080)] if name=='media' else []
-            self.w.set_project(Project(media=media,timeline=[item]));self.w.timeline.select_ids({'g'},'g');self.app.processEvents()
+            project=Project(media=media,timeline=[item])
+            from kinetic_cut.watermark import sync
+            sync(project)                                 # As when the effect is added: its places are chosen.
+            self.w.set_project(project);self.w.timeline.select_ids({'g'},'g');self.app.processEvents()
             view=self.w.preview
             if name=='media':
                 image=QImage(1920,1080,QImage.Format_RGB32);image.fill(Qt.gray)

@@ -78,7 +78,7 @@ Prefer structured tools over desktop control. `inspect_ui` / `ui_control` cover 
 
 ## 3. Revisions, transactions and project safety
 
-`apply_edits` takes **`revision`**, the opaque string returned by `get_state`, plus 1–500 operations. It stages and validates the batch, then commits it as **one Undo step**. Nested field dictionaries merge; arrays such as `effects` are replacements, so preserve entries you intend to keep.
+`apply_edits` takes **`revision`**, the opaque string returned by `get_state`, plus 1–500 operations. It stages and validates the batch, then commits it as **one Undo step**. The batch is worked out beside the interface, so hundreds of related operations in one call are fine and the window stays usable; if the user edits the same timeline meanwhile, nothing is applied and you are asked to refresh the revision. Nested field dictionaries merge; arrays such as `effects` are replacements, so preserve entries you intend to keep.
 
 ```json
 {
@@ -123,9 +123,18 @@ Supported atomic operation families:
 
 Use `history` with `direction: "undo"` or `"redo"` when appropriate; it affects the shared editor history. Save to explicit `.kcut` paths. `overwrite: false` protects existing save/export files. `project_file` supports `new`, `open`, `save`, `checkpoint`; new/open checkpoint current work, but a checkpoint is not a substitute for a deliberate final save. Source media files are not deleted by removing timeline clips. `exit_application` closes the app like File > Exit, which is handy before rebuilding or replacing the installed program. It is refused while the project has unsaved changes (save with `project_file`, or pass `discard_unsaved: true` to deliberately lose them) and while a render is running. The app closes shortly after the response, so the connection drops; the user must relaunch it and enable the connection again.
 
+### Work on a copy while the user keeps editing
+
+1. `timelines` with `operation: "duplicate"` (optional `timeline_id`, `name`) copies a timeline without opening it and returns `created_id`.
+2. Pass that id as `timeline_id` to `get_state`, `apply_edits`, `get_timeline_summary` and `create_edit_contact_sheet`. Use the `revision` that `get_state` returned for the same `timeline_id`; the user's own edits do not change it.
+3. The visible timeline, playhead, selection and Undo list are untouched. When the copy is opened, its background edits can be undone there.
+4. Tell the user the copy's name so they can compare and choose. Use `operation: "open"` only when asked. `delete` removes a closed timeline permanently.
+
+On a timeline that is not open, `create_compound`, `rename_compound` and `rename_project` are refused, and tools without `timeline_id` (captions generation, preview, effects helpers) keep acting on the open timeline. Put caption text and styles on the copy with `apply_edits`.
+
 ## 4. Media and asynchronous work
 
-`import_media` receives existing absolute local `paths` and returns a job. Poll `get_jobs`; after completion read the returned pool `media_ids` and fresh state. Importing does not itself place every asset on the timeline. `insert_media` follows the editor's normal linked insertion; use explicit `insert_clip` records when building separate foreground, background and audio lanes. Avoid doubling source audio.
+`import_media` receives existing absolute local `paths` and returns a job. Poll `get_jobs`; after completion read the returned pool `media_ids` and fresh state. Importing does not itself place every asset on the timeline. `insert_media` follows the editor's normal linked insertion and overwrites: whatever already sits under the new clips on their lanes is cut and cleared; use explicit `insert_clip` records when building separate foreground, background and audio lanes. Avoid doubling source audio.
 
 `download_media` takes `url`, `mode: "video" | "audio"`, optional `target_res`, `cookies_path`, `auto_import`, `wait`. For a nonblocking workflow set `wait: false`, poll the returned job, then inspect imported media. Audio mode supports the app's MP3 downloading workflow, including supported YouTube and TikTok sources. Twitch clip links (`twitch.tv/<channel>/clip/<id>`, `clips.twitch.tv/<id>`) download in their original landscape resolution; Twitch VOD links also work but are full broadcasts, so prefer clips. Site availability/authentication can fail; do not claim success from a submitted URL or invent downloaded paths. Cookie files are private.
 
@@ -179,6 +188,8 @@ Discover the full Effects catalog through capabilities. Visual FX camera/zoom ef
 This assumes a clip long enough for the 4-second effect. `entire_clip`, `clip_start`, `clip_end`, `playhead` timing modes have different placement semantics; verify effects after trims/splits. Do not leave an effect starting beyond the visible clip. These procedural motions do not automatically detect a face/object merely because an effect name mentions one.
 
 For other effect families use `editor_command` with the signature advertised by capabilities, inspector controls, or validated effect dictionaries through atomic timeline updates. Preserve unrelated effects and ordering. Transitions use `apply_transition` / `insert_transition`, not `apply_visual_fx`. The catalogue includes 17 extra GPU transitions (Elastic Push, Parallax Slide, Squeeze Slide, Stripe Slide, Barn Doors, Vertical Collapse, Card Flip, Page Peel, Spin Zoom, Zoom Punch, Camera Shake Cut, Glitch Slice, Strobe Cut, Spiral Wipe, Checkerboard Zoom, Random Bars, Ink Bleed); several take `angle`, `amount`, `detail`, `seed`. Discover exact names/properties, identify the correct same-track endpoints and inspect before/inside/after the transition. 
+
+Watermark: `add_graphic` with `graphic_type` `Roaming Watermark` and no `duration` puts one small text over the whole video on its own lane. `properties`: `text`, `font`, `font_size`, `color`, `shadow_enabled`, `every` (seconds between moves, 2-120, default 8) and `seed`. Opacity is the item's own `opacity` (45 by default). It jumps to a new place about every `every` seconds with no animation, landing on a nearby cut when there is one. The chosen places are in `graphic_data.spots` (`time` in the item's source seconds, `x`/`y` normalized centre) and can be edited; changing `seed` or `every` picks new ones.
 
 Motion workflows: `add_story_graphic` (ready-made story templates: light-trail draw, kinetic statement, lower third, stat counter, charts, callouts, chat, post card, route, versus, ranking, quote, banner, progress ring, iris and light-sweep transitions; list them in `get_capabilities.story_templates`), `add_graphic`, `get_motion_composition`, `edit_motion_composition`, `configure_motion_preset`, `get_motion_preview`. Discover presets and scene schema rather than constructing guessed layers/channels. Composition edit/keyframe times are **composition source seconds**, not absolute timeline timestamps. Scene edits are revision-checked, one Undo step; removing a parent layer affects descendants. `get_motion_preview` does not seek the timeline.
 
@@ -305,7 +316,7 @@ Source-derived list for 1.1.27. `tools/list` supplies actual JSON schemas, requi
 | `get_editor_guide` | — | `section` |
 | `add_motion_sound_cue` | `revision`, `item_id`, `path`, `time` | `gain_db`, `event`, `node_id`, `channel`, `key_time` |
 | `motion_sound_job_control` | `job_id` | — |
-| `create_edit_contact_sheet` | `timestamps` | `width` |
+| `create_edit_contact_sheet` | `timestamps` | `width`, `timeline_id` |
 | `get_edit_contact_sheet` | `job_id` | — |
 | `edit_review_job_control` | `job_id` | — |
 | `analyze_source_media` | `media_id` | `kinds`, `start`, `end`, `sample`, `count`, `timestamps`, `width`, `shot_threshold` |
@@ -317,9 +328,10 @@ Source-derived list for 1.1.27. `tools/list` supplies actual JSON schemas, requi
 | `generate_source_transcripts` | `media_ids` | `force` |
 | `search_transcripts` | — | `query`, `media_ids`, `limit`, `offset`, `start`, `end`, `detail` (`full`, `text`) |
 | `transcript_job_control` | `job_id` | — |
-| `get_state` | — | `section` (`all`, `summary`, `diagnostics`, `captions`), `start`, `end`, `detail` (`compact`, `full`) |
+| `get_state` | — | `section` (`all`, `summary`, `diagnostics`, `captions`), `start`, `end`, `detail` (`compact`, `full`), `timeline_id` |
 | `get_capabilities` | — | — |
-| `apply_edits` | `revision`, `operations` | — |
+| `timelines` | — | `operation` (`list`, `duplicate`, `rename`, `open`, `delete`), `timeline_id`, `name` |
+| `apply_edits` | `revision`, `operations` | `timeline_id` |
 | `synthesize_dialogue` | `text` | `voice`, `start`, `track`, `rate`, `pitch`, `gain_db` |
 | `apply_visual_fx` | `item_id`, `effect` | `properties` |
 | `track_object` | `revision`, `item_id`, `reference_source_time`, `region` | `anchors`, `mode`, `properties`, `sample_fps`, `search_radius`, `confidence_threshold`, `existing_effect_index` |
@@ -338,7 +350,7 @@ Source-derived list for 1.1.27. `tools/list` supplies actual JSON schemas, requi
 | `configure_motion_preset` | `revision`, `item_id`, `properties` | — |
 | `set_caption_style` | — | `preset`, `properties`, `caption_ids` |
 | `apply_vertical_framing` | — | `mode`, `foreground_track`, `background_track`, `scale` |
-| `get_timeline_summary` | — | — |
+| `get_timeline_summary` | — | `timeline_id` |
 | `import_media` | `paths` | — |
 | `download_media` | `url` | `mode`, `target_res`, `cookies_path`, `auto_import`, `wait` |
 | `get_jobs` | — | `job_id`, `finished` |

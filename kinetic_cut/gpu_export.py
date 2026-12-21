@@ -33,10 +33,32 @@ def placement_homography(tx,width,height,center_x,center_y):
             inverse.m12()/height+.5*a,inverse.m22()/height+.5*b,inverse.dy()/height+.5*c,a,b,c]
 
 
+FACE_CONFLICT_ERROR='A face filter cannot share a clip with Remove Person Background or Object Tracking yet. Remove one of them from the clip (or make the clip a compound and put the face filter on the compound) before exporting.'
+
+def face_pass_available():
+    """True when the compiled exporter contains the tracked face filter pass (scripts/build_gpu_export.ps1 records 'face1')."""
+    try:
+        from .icons import resource_path
+        return 'face1' in resource_path('assets','native','gpu_export.modes').read_text().split()
+    except OSError:return False
+
+def track_faces(project,ffmpeg,progress,cancel):
+    """Before rendering: clips whose face filter was never tracked are tracked now, on the graphics card."""
+    from . import face_filters,face_runtime
+    for item in project.timeline:
+        effects=face_filters.active(item);media=project.media_by_id(item.media_id) if effects else None
+        if not effects or not media or media.kind not in ('video','image') or face_filters.tracked(item,media) or not face_runtime.ready():continue
+        import threading
+        try:record=face_runtime.track(media,item,face_filters.guide_of(item),ffmpeg,lambda value:progress and progress(min(2.,value[0]*.02),str(value[1])),cancel or threading.Event())
+        except (OSError,RuntimeError,TimeoutError,ValueError):continue
+        for effect in effects:effect['analysis']=dict(record)
+
 def recipe(project, preset, directory, burn_captions=True, prepared=None):
     from .exporter import _target_size
     from .effects import MATRICES
     from .creative_effects import NAMES as CREATIVE_NAMES, descriptor
+    from . import face_filters
+    from pathlib import Path
     from .colour_grade import coefficients
     from .matte import packed
     if burn_captions and project.captions:raise Unsupported('caption rasterization')
@@ -56,9 +78,6 @@ def recipe(project, preset, directory, burn_captions=True, prepared=None):
         if item.role in ('title','graphic'):raise Unsupported('text or graphics rasterization')
         if not media or media.kind not in ('video','image'):continue
         processed=(prepared or {}).get(item.id)
-        from .enhance import active as enhance_active
-        enhanced=bool(enhance_active(item))
-        if enhanced and not processed:raise Unsupported('AI Enhance prepared source is missing')
         if processed and item.role=='background':raise Unsupported('prepared background geometry')
         from .visual_fx import VISUAL_FX_SET,visual_fx_synthetic_keyframes
         has_vfx=any(e.get('enabled',True) and (e.get('category')=='Visual FX' or e.get('name') in VISUAL_FX_SET) for e in item.effects)
@@ -76,14 +95,14 @@ def recipe(project, preset, directory, burn_captions=True, prepared=None):
         if item.role=='background':
             operations.extend([dict(kind='blur',x=max(.01,settings.blur),y=max(.01,settings.blur),reflect=True),
                 dict(kind='grade',brightness=settings.background_brightness-1,contrast=settings.background_contrast,saturation=1)])
-        if item.grayscale and not enhanced:operations.append(dict(kind='grade',brightness=0.,contrast=1.,saturation=0.))
-        if not enhanced and (item.brightness or item.contrast!=1 or item.saturation!=1):
+        if item.grayscale:operations.append(dict(kind='grade',brightness=0.,contrast=1.,saturation=0.))
+        if item.brightness or item.contrast!=1 or item.saturation!=1:
             operations.append(dict(kind='grade',brightness=item.brightness,contrast=item.contrast,saturation=item.saturation))
-        if item.sharpen and not enhanced:operations.append(dict(kind='sharpen',amount=min(5.,max(0.,item.sharpen*2))))
+        if item.sharpen:operations.append(dict(kind='sharpen',amount=min(5.,max(0.,item.sharpen*2))))
         if item.colour_grade:
             slope,bias,power,saturation=coefficients(item.colour_grade)
             operations.append(dict(kind='colour-grade',rows=[slope,bias,[*power,saturation]]))
-        for effect in ([] if enhanced else effects):
+        for effect in effects:
             name=effect.get('name')
             if name in ('Chroma Key','Green Screen'):
                 from .chroma import values
@@ -94,6 +113,20 @@ def recipe(project, preset, directory, burn_captions=True, prepared=None):
                 rows=[[matrix[r][c]*strength+(1-strength if r==c else 0) for c in range(3)] for r in range(3)]
                 operations.append(dict(kind='matrix',rows=rows))
             elif name in CREATIVE_NAMES:operations.append(dict(kind='creative',**descriptor(effect,item)))
+            elif name in face_filters.NAMES:
+                # Tracked face filter: one face map per output frame of this clip, read by the exporter's face pass.
+                # Never dropped silently: the other render routes do not draw face filters.
+                if processed:raise ValueError(FACE_CONFLICT_ERROR)
+                if not face_pass_available():raise ValueError('Face filters are drawn by the graphics card exporter, which is missing from this installation. Reinstall Kinetic Cut, or switch the face filters off to export.')
+                analysis=face_filters.tracked(item,media)
+                if not analysis:continue                                   # never tracked: the clip stays unfiltered, as in the viewer
+                first=math.ceil(item.start*float(rate)-1e-7);total=math.ceil((item.start+item.duration)*float(rate)-1e-7)-first
+                schedule=(retime or {}).get('schedule')
+                times=[schedule[min(n,len(schedule)-1)] if schedule else item.in_point+((first+n)/float(rate)-item.start)*item.speed for n in range(max(1,total))]
+                track=face_filters.write_export_track(analysis,times,Path(directory)/f'face-{item.id}-{len(operations)}.maps')
+                data=face_filters.descriptor(effect,item)
+                operations.append(dict(kind='face',track=track,art=face_filters.artwork_file(effect,directory),w0=data['f0'],w1=data['f1'],w2=data['f2'],rect=data['f3'],
+                    amount=data['f4'][0],opacity=data['f4'][2],blend=data['f4'][3],flip_x=data['flip_x'],flip_y=data['flip_y']))
             elif name=='Gaussian Blur':
                 operations.append(dict(kind='blur',x=max(.01,float(effect.get('horizontal',12))),y=max(.01,float(effect.get('vertical',12))),
                     blend=max(0,min(1,float(effect.get('blend',100))/100)),reflect=effect.get('border','Reflect')=='Reflect'))
@@ -141,7 +174,7 @@ def recipe(project, preset, directory, burn_captions=True, prepared=None):
                 if has_vfx:
                     from .visual_fx import evaluate_visual_fx,apply_visual_fx_to_transform
                     current=copy.copy(current);current.transform=copy.copy(current.transform)
-                    apply_visual_fx_to_transform(current.transform,evaluate_visual_fx(current,local,width,height))
+                    apply_visual_fx_to_transform(current.transform,evaluate_visual_fx(current,local,width,height,project))
                 t=current.transform
                 gw,gh=_target_size(current,media,width,.92 if item.role=='facecam' else 1.,height)
                 if operations and max(gw,gh)>8192:raise Unsupported('large animated effect layer')
@@ -178,6 +211,7 @@ def prepare_recipe(project,preset,directory,burn_captions,prepared,ffmpeg,progre
     Cached AI/vision/native graphics retain their existing rendering semantics.
     CPU islands are reported separately from D3D composition and NVENC encoding.
     """
+    track_faces(project,ffmpeg,progress,cancel)
     try:
         result=recipe(project,preset,directory,burn_captions,prepared)
         result['cpu_islands']=[]
@@ -305,8 +339,7 @@ def prepare_recipe(project,preset,directory,burn_captions,prepared,ffmpeg,progre
     for item in ([] if native_visual is not None else items):
         from .vision_effects import active as vision_active
         from .tracking_effect import render_effects as tracking_active
-        from .enhance import active as enhance_active
-        streamed_pixels=bool(vision_active(item) or tracking_active(item) or enhance_active(item))
+        streamed_pixels=bool(vision_active(item) or tracking_active(item))
         one=copy.copy(project);one.timeline=[item];one.captions=[]
         one.transitions=[]
         try:layer=recipe(one,preset,directory,False,prepared)['layers']

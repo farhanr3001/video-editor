@@ -87,9 +87,6 @@ if __name__ == "__main__":
     if len(sys.argv)>1 and sys.argv[1].endswith('-selftest') and sys.argv[1]!='--close-guard-selftest':
         from kinetic_cut import close_guard
         close_guard.DIAGNOSTIC_CLEANUP=True  # Existing diagnostic fixture shutdown only.
-    if len(sys.argv)==4 and sys.argv[1]=='--enhance-selftest':
-        from kinetic_cut.enhance_diagnostics import run
-        sys.exit(run(sys.argv[2],sys.argv[3]))
     if len(sys.argv)==3 and sys.argv[1]=='--tts-provider-selftest':
         from kinetic_cut.tts_provider_diagnostics import run
         sys.exit(run(sys.argv[2]))

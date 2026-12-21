@@ -105,7 +105,7 @@ class TrackingDialog(QDialog):
     def request_frame(self):
         if self._closed or self._decoding:return
         from .ui import Worker
-        from .custom_face_dialog import _decode_frame
+        from .still_frame import decode_frame as _decode_frame
         requested=self.source_time(); self._decoding=True
         worker=Worker(lambda:_decode_frame(self.media.path,self.media.kind,requested,self.window_.settings.get('ffmpeg','ffmpeg')))
         def done(image):

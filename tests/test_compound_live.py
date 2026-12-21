@@ -174,3 +174,41 @@ class RealRenderTests(unittest.TestCase):
 
 
 if __name__=='__main__':unittest.main()
+
+
+class TransitionOnACompound(unittest.TestCase):
+    """Owner report, 20 December 2026: a transition on a compound turned the viewer black (the whole compound was rendered first)."""
+    def cut(self):
+        from kinetic_cut.transitions import Transition
+        p=Project(media=[MediaItem('m','missing.mp4','video','clip',20,160,90,30,True)],timeline=[TimelineItem('cam','m','video_1',0,6,transform=Transform(.3,.7,.4))])
+        p.settings.width=160; p.settings.height=90; p.settings.fps=30; p.ensure_track_model()
+        asset,clips=create(p,{'cam'},set(),'C'); one=clips[0]; one.duration=3; two=copy.deepcopy(one); two.id='two'; two.start=3; two.in_point=4; two.duration=2; p.timeline.append(two)
+        joined=Transition('t','Cross Dissolve',track=one.track,start=2.6,duration=.8,left_item_id=one.id,right_item_id='two'); p.transitions=[joined]
+        return p,asset,one,two,joined
+    def test_it_plays_live_on_the_clips_inside(self):
+        p,asset,one,two,joined=self.cut(); child=Project.from_dict(asset.compound); before=p.to_dict()
+        self.assertTrue(can_expand(p,one,child)); self.assertTrue(can_expand(p,two,child))
+        scene,live=expand(p); self.assertEqual(set(live),{one.id,'two'}); self.assertEqual(p.to_dict(),before)
+        moved=[t for t in scene.transitions]; self.assertEqual(len(moved),1); t=moved[0]
+        self.assertEqual((t.id,t.name,t.start,t.duration),('t','Cross Dissolve',2.6,.8))
+        left,right=scene.item_by_id(t.left_item_id),scene.item_by_id(t.right_item_id)
+        self.assertEqual((left.track,right.track),(t.track,t.track)); self.assertIn(t.track,scene.video_tracks); self.assertFalse(left.muted or right.muted)
+        self.assertAlmostEqual(left.start+left.duration,3); self.assertAlmostEqual(right.start,3); self.assertAlmostEqual(right.in_point,4)
+        from kinetic_cut import gpu_preview
+        self.assertTrue(gpu_preview.transition_supported(scene,t))          # so the viewer draws it on the graphics card
+        from kinetic_cut.compound_live import shown_compounds
+        self.assertEqual(shown_compounds(scene),[])                         # nothing left to render
+    def test_a_fade_at_the_end_of_a_compound_is_live_too(self):
+        p,asset,one,two,joined=self.cut(); joined.left_item_id='two'; joined.right_item_id=''; joined.start=4.7
+        scene,live=expand(p); self.assertEqual(len(live),2); t=scene.transitions[0]; self.assertTrue(t.left_item_id.startswith('two')); self.assertEqual(t.right_item_id,'')
+    def test_a_compound_next_to_an_ordinary_clip_is_live_as_well(self):
+        p,asset,one,two,joined=self.cut(); p.media.append(MediaItem('n','other.mp4','video','other',20,160,90,30,True))
+        plain=TimelineItem('plain','n',one.track,5,2,transform=Transform(.3,.7,.4)); p.timeline.append(plain); joined.left_item_id='two'; joined.right_item_id='plain'; joined.start=4.6
+        before=p.to_dict(); scene,live=expand(p); self.assertEqual(set(live),{one.id,'two'}); self.assertEqual(p.to_dict(),before); t=scene.transitions[0]
+        self.assertTrue(t.left_item_id.startswith('two')); self.assertEqual(t.right_item_id,'plain')
+        self.assertEqual(scene.item_by_id('plain').track,t.track); self.assertEqual(p.item_by_id('plain').track,one.track)   # moved in the scene only
+        from kinetic_cut import gpu_preview
+        self.assertTrue(gpu_preview.transition_supported(scene,t))
+    def test_a_partner_on_another_layer_keeps_the_rendered_picture(self):
+        p,asset,one,two,joined=self.cut(); top=p.add_track('video'); two.track=top
+        self.assertFalse(can_expand(p,one,Project.from_dict(asset.compound)))

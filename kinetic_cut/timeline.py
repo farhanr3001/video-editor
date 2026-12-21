@@ -1,6 +1,7 @@
 """Interactive NLE timeline: selection and links are independent of layout roles."""
 import copy
 import math
+from contextlib import contextmanager
 from .activity_log import record as record_action
 from collections import OrderedDict
 from PySide6.QtCore import QPoint, QPointF, QRect, QRectF, Qt, Signal, QTimer
@@ -45,8 +46,10 @@ class TimelineWidget(BaseTimeline):
         self.retime_ids=set(); self.hover_id=""; self.snap_guide=None; self.blade_hover_id=""; self.blade_hover_caption=""; self.blade_hover_time=None; self.divider_original=None
         from .image_cache import ImageCache
         self._clip_surfaces=ImageCache(128*1024**2,2048)
-        self._waveform_pixmaps={}; self._scaled_thumbnails={}; self._frame_track_rects=None; self._frame_sec_rects=None; self.alt_drag=False
+        self._waveform_pixmaps={}; self._scaled_thumbnails={}; self._frame_track_rects=None; self._frame_sec_rects=None; self._frame_names=None; self.alt_drag=False
         self._vfx_flash_item_id = None
+        from .gap_tool import GapTool
+        self.gap_tool=GapTool(self)
         self._timeline_backing=None; self._playhead_damage=QRegion(); self._painted_marquee=QRegion()
         self._backing_view=None; self._paint_generation=0
         self._view_rasters=OrderedDict(); self._navigation_pending=False
@@ -90,6 +93,7 @@ class TimelineWidget(BaseTimeline):
         if value:self.cancel_drag()
         self.scrub_timer.stop()
         self.marquee_controller.stop()
+        self.gap_tool.clear()
         self.read_only=bool(value); self.drag_mode=""; self.alt_drag=False; self.marquee=None; self.snapshots={}; self.effect_hover=None
         self.hover_id=""; self.blade_hover_id=""; self.blade_hover_caption=""; self.blade_hover_time=None; self.snap_guide=None
         self.viewport().setCursor(Qt.ArrowCursor)
@@ -435,12 +439,34 @@ class TimelineWidget(BaseTimeline):
         if track=="subtitle_1":return "subtitle"
         return "audio" if track.startswith("__new_audio") or self.project and (track in self.project.audio_tracks or track in self.display_tracks("audio")) else "video"
 
-    def section_rect(self,track):return self._sections()[self._section_name(track)]
+    def section_rect(self,track):
+        names=self._frame_names
+        if names is not None and self._frame_sec_rects is not None:
+            name=names.get(track)
+            if name is None:name=names[track]=self._section_name(track)
+            return self._frame_sec_rects[name]
+        return self._sections()[self._section_name(track)]
+
+    @contextmanager
+    def layout_frame(self):
+        """Work out the lane layout once for a pass over many clips.
+
+        Each clip asks for its lane and section; without this every one of them
+        recomputed the whole layout, which made a hover, click or edit cost grow
+        with the number of cuts on screen. Nothing inside may change the layout.
+        """
+        if self._frame_sec_rects is not None:
+            yield;return
+        self._frame_sec_rects=self._sections();self._frame_track_rects={};self._frame_names={}
+        try:yield
+        finally:self._frame_sec_rects=None;self._frame_track_rects=None;self._frame_names=None
 
     def track_rect(self,track):
         if self._frame_track_rects is not None and track in self._frame_track_rects:
             return self._frame_track_rects[track]
-        if not self.project or track not in self.tracks():return QRectF()
+        if not self.project or track not in self.tracks():
+            if self._frame_track_rects is not None and self._frame_names is not None:self._frame_track_rects[track]=QRectF()
+            return QRectF()
         section=self.section_rect(track); name=self._section_name(track)
         height=self._track_height(track)
         if name=="subtitle":index=0; y=section.bottom()-height+self.subtitle_scroll.value()
@@ -698,7 +724,10 @@ class TimelineWidget(BaseTimeline):
 
     def set_tool(self,tool):
         self._blade_snap=None
+        self.gap_tool.clear()
+        if tool=='gaps' and self.project:self.select_ids(set(),''); self.select_captions(set(),'')  # Delete must mean the gaps.
         super().set_tool(tool)
+        self.viewport().update()
 
     def item_rect(self,item,track_rect=None):
         tr=self.track_rect(item.track) if track_rect is None else track_rect
@@ -1470,6 +1499,7 @@ class TimelineWidget(BaseTimeline):
     def _paint_selection_overlay(self,p):
         # Keep one continuous box above all sections, but OUT of the static cache.
         self._painted_marquee=QRegion()
+        self.gap_tool.paint(p)
         if not self.marquee:return
         p.save(); p.setClipRect(QRectF(self.LABEL_WIDTH+1,self.RULER_HEIGHT,max(0,self.viewport().width()-self.LABEL_WIDTH-1),self.viewport().height()-self.RULER_HEIGHT))
         p.setBrush(QColor(136,173,216,35)); p.setPen(QPen(QColor('#acbfd6'),1,Qt.DashLine))
@@ -1535,6 +1565,9 @@ class TimelineWidget(BaseTimeline):
         divider=self._divider_at(pos)
         if divider:
             self.drag_mode="divider_"+divider; self.divider_original=(self.subtitle_extent,self.audio_extent,self.video_track_height,self.audio_track_height); self.viewport().setCursor(Qt.SplitVCursor); return
+        if self.tool=='gaps':
+            gap=self.gap_tool.at(pos)
+            if gap:self.gap_tool.toggle(gap); return
         hit, cap = self._fast_hit_at(pos)
         if (pos.y()<self.RULER_HEIGHT or (abs(pos.x()-self.x_for_time(self.project.playhead))<4 and not (hit or cap))) and pos.x()>=self.LABEL_WIDTH:
             self.start_scrub(pos.x()); return
@@ -1549,6 +1582,7 @@ class TimelineWidget(BaseTimeline):
                     key="muted" if track in self.project.audio_tracks else "visible"
                     self._state(track)[key]=not self._state(track).get(key,key=="visible"); self.itemChanged.emit("")
             return
+        if self.tool=='gaps':return  # This tool never moves or trims clips.
         from .timeline_gestures import roll_pair,roll_snapshots
         pair=roll_pair(self,pos)
         if pair:
@@ -1621,7 +1655,7 @@ class TimelineWidget(BaseTimeline):
             self.speed_menu(hit,event.globalPosition().toPoint()); self.drag_mode=""; return
         if hit.id in self.retime_ids and r.width()>=36 and pos.y()-r.top()<17 and 8<pos.x()-r.left()<18:
             self.retime_ids.difference_update(self.expanded({hit.id})); self.viewport().update(); return
-        self.snapshots={i.id:copy.deepcopy(i) for i in self.selected_items() if not self._state(i.track).get("locked",False)}
+        self.snapshots={i.id:copy.deepcopy(i) for i in self.selected_items() if not self._state(i.track).get("locked",False)}; self._held_shift=0.
         if len(self.snapshots)!=len(self.selected_items()):
             self.drag_mode=""; return  # Never tear a mixed locked/unlocked selection apart.
         r=self.item_rect(hit); self.original=(hit.start,hit.duration,hit.in_point); self.drag_original_track=hit.track
@@ -1671,6 +1705,7 @@ class TimelineWidget(BaseTimeline):
                 self.hover_id=""; self.blade_hover_id=""; self.blade_hover_time=None; self.viewport().setCursor(Qt.SplitVCursor)
                 if needs_update:self.viewport().update()
                 return
+            if self.tool=='gaps':self.gap_tool.hover(event.position()); return
             trans_hit, trans_part = self.transition_at(event.position())
             if trans_hit:
                 if trans_part in ("left_handle", "right_handle"):
@@ -1849,7 +1884,7 @@ class TimelineWidget(BaseTimeline):
                 if item.id in self.snapshots:item.restore_edit_state(self.snapshots[item.id])
             if self.drag_mode.startswith("retime_"):
                 old=self.snapshots[hit.id]; length=max(.05,old.duration+(-delta if self.drag_mode=="retime_left" else delta))
-                self.project.retime_items(self.snapshots,old.source_duration/length,"right" if self.drag_mode=="retime_left" else "left")
+                self.project.retime_items(self.snapshots,old.source_duration/length,"right" if self.drag_mode=="retime_left" else "left",room=self._pushes()); self._keep_visible()
             else:
                 self.project.trim_items(self.snapshots,delta,"left" if self.drag_mode=="trim_left" else "right",primary=hit.id)
                 from .caption_trim import preview
@@ -1909,7 +1944,12 @@ class TimelineWidget(BaseTimeline):
                 import logging
                 logging.exception("Failed to commit timeline move: %s", error)
                 self.cancel_drag(); return
-        elif self.drag_mode in {"trim_left","trim_right","retime_left","retime_right"}:self.project.overwrite(self.snapshots)
+        elif self.drag_mode in {"trim_left","trim_right"}:self.project.overwrite(self.snapshots)
+        elif self.drag_mode in {"retime_left","retime_right"}:
+            from .timeline_actions import finish_retime
+            self._keep_visible(False)
+            finish_retime(self.project,self.snapshots.values(),"left" if self.drag_mode=="retime_left" else "right")
+            self.project.overwrite(self.snapshots)
         elif self.drag_mode.startswith('caption_'):
             from .caption_gestures import finish
             finish(self)
@@ -1932,6 +1972,18 @@ class TimelineWidget(BaseTimeline):
             else:self.captionSelected.emit(self.selected_caption)
         if changed:self.itemChanged.emit(self.selected_id)
 
+    def _pushes(self):
+        """Several clips re-timed from the left may grow past 0; releasing pushes the rest along."""
+        from .timeline_actions import several
+        return self.drag_mode=="retime_left" and several(self.snapshots.values())
+
+    def _keep_visible(self,on=True):
+        """While held, show clips that grew past 0 from 0 on. Off: back to where they were."""
+        items=[i for i in self.selected_items() if i.id in self.snapshots]
+        by=max(0.,-min((i.start for i in items),default=0.)) if on and self._pushes() else -getattr(self,"_held_shift",0.)
+        for item in items:item.start+=by
+        self._held_shift=by if on and by>0 else 0.
+
     @edit_only
     def toggle_retime(self):
         ids=self.expanded(self.selected_ids)
@@ -1943,7 +1995,9 @@ class TimelineWidget(BaseTimeline):
 
     @edit_only
     def set_speed(self,speed):
-        ids=self.expanded(self.selected_ids); self.project.retime_items(ids,speed); self.project.overwrite(ids); self.retime_ids.update(ids); self._range(); self.itemChanged.emit(self.selected_id)
+        from .timeline_actions import close_retimed,push_outward
+        ids=self.expanded(self.selected_ids); before=[copy.copy(i) for i in self.project.timeline if i.id in ids]
+        self.project.retime_items(ids,speed); close_retimed(self.project,before); push_outward(self.project,before); self.project.overwrite(ids); self.retime_ids.update(ids); self._range(); self.itemChanged.emit(self.selected_id)
 
     @edit_only
     def speed_menu(self,item,position):
@@ -1996,7 +2050,7 @@ class TimelineWidget(BaseTimeline):
         else:self.horizontalScrollBar().setValue(self.horizontalScrollBar().value()-event.angleDelta().x()); event.accept()
 
     def leaveEvent(self,event):
-        self._blade_snap=None
+        self._blade_snap=None; self.gap_tool.hovered=None
         if not self.drag_mode:self.hover_id=""; self.blade_hover_id=""; self.blade_hover_caption=""; self.blade_hover_time=None; self.snap_guide=None; self.viewport().update()
         super().leaveEvent(event)
 
@@ -2188,6 +2242,7 @@ class TimelineWidget(BaseTimeline):
     def contextMenuEvent(self,event):
         if self.read_only:return
         if event.pos().x()<self.LABEL_WIDTH:return super().contextMenuEvent(event)
+        if self.tool=='gaps' and self.gap_tool.menu(QPointF(event.pos()),event.globalPos()):return
         trans_hit, _ = self.transition_at(event.pos())
         if trans_hit:
             self.selected_transition_id = trans_hit.id

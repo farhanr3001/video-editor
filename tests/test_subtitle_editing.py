@@ -35,12 +35,15 @@ class SubtitleEditingTests(unittest.TestCase):
                 panel.customize.setChecked(custom); self.app.processEvents()
                 positions.append((panel.caption_text.y(),panel.customize.y()))
                 self.assertLess(panel.caption_text.y(),110)
-                self.assertLess(panel.customize.y()-panel.caption_text.geometry().bottom(),15)
+                # Position X and Y sit between the text and the checkbox, with no loose space around them.
+                first,second=(row.geometry() for _,row in panel.track_positions)
+                self.assertLess(first.top()-panel.caption_text.geometry().bottom(),15); self.assertLess(second.top()-first.bottom(),15); self.assertLess(panel.customize.y()-second.bottom(),15)
             self.assertEqual(positions[0],positions[1]); self.assertEqual(positions[0],positions[2])
     def test_case_toggle_batch_and_highlight_undo(self):
         self.t.select_captions({'a','b'},'a'); panel=self.w.inspector
-        panel.caption_text.case_button.click(); self.assertEqual((self.cap('a').text,self.cap('b').text),('ONE','ONE'))
-        panel.caption_text.case_button.click(); self.assertEqual(self.cap('a').text,'one')
+        # Each selected caption keeps its own words (owner report, 20 December 2026: both used to become 'ONE').
+        panel.caption_text.case_button.click(); self.assertEqual((self.cap('a').text,self.cap('b').text),('ONE','TWO'))
+        panel.caption_text.case_button.click(); self.assertEqual((self.cap('a').text,self.cap('b').text),('one','two'))
         self.w.flush_text_edit(); panel.toggle_word_highlight('a',0); self.assertEqual(self.cap('a').highlighted_words,[0])
         panel.subtitle.setCurrentIndex(2); panel.refresh_timings(); self.assertTrue(panel.caption_table.item(0,2).data(Qt.UserRole+1))
         self.w.undo(); self.assertEqual(self.cap('a').highlighted_words,[])

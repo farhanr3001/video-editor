@@ -27,3 +27,19 @@ def settle_notify(*objects):
         # One connect and one disconnect run both notifications here.
         signal.connect(_nothing); signal.disconnect(_nothing)
     return objects[0] if len(objects)==1 else objects
+
+
+def app_widgets(top_level=False):
+    """Every widget (or window) of the application, listed safely.
+
+    Building this list creates a Python object per widget, which can start Python's
+    garbage collector half way. It may then delete a closed dialog that is still
+    further down Qt's list, and the next step writes into freed memory: the whole
+    app disappears. Never call allWidgets() or topLevelWidgets() directly.
+    """
+    import gc
+    from PySide6.QtWidgets import QApplication
+    collecting=gc.isenabled(); gc.disable()
+    try:return QApplication.topLevelWidgets() if top_level else QApplication.allWidgets()
+    finally:
+        if collecting:gc.enable()

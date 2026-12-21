@@ -8,6 +8,8 @@ def plan(project,assets,track,start,layout=None):
     stage=copy.copy(project)
     for field in ("timeline","captions","media","video_tracks","audio_tracks"):setattr(stage,field,list(getattr(project,field)))
     stage.track_names=dict(project.track_names); stage.track_states=copy.deepcopy(project.track_states)
+    # overwrite() re-points transitions at clip fragments; the live ones must not change during a drag preview.
+    stage.transitions=copy.deepcopy(project.transitions)
     placed=set(); placed_caps=set()
     # Discard unused compatibility wrappers from the old build, never source files.
     used={i.media_id for i in stage.timeline}; stage.media=[m for m in stage.media if not m.timeline_preset or m.id in used]
@@ -47,8 +49,11 @@ def plan(project,assets,track,start,layout=None):
             stage.timeline.append(TimelineItem(uid(),media.id,audio,cursor,duration,in_point,group_id=group,role="source_audio"))
             placed.add(stage.timeline[-1].id)
         cursor+=duration
+    # A drop replaces what was there, exactly like moving a clip onto other clips.
+    live=project.timeline; stage.overwrite(placed)
+    if stage.timeline is not live and placed_caps:stage.overwrite_captions(placed_caps,notify=False)
     return stage,placed&{i.id for i in stage.timeline},placed_caps&{c.id for c in stage.captions}
 
 def commit(project,stage):
-    for field in ("timeline","captions","media","video_tracks","audio_tracks","track_names","track_states"):setattr(project,field,getattr(stage,field))
+    for field in ("timeline","captions","media","video_tracks","audio_tracks","track_names","track_states","transitions"):setattr(project,field,getattr(stage,field))
     project.touch()

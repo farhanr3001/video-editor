@@ -89,11 +89,29 @@ def save(document,token):
     atomic(latest,document_text(body,[row_text(row,remembered=True) for row in document.other_timelines]))
     _written[str(latest)]=(stamp(latest),fingerprint);return latest
 
-def entries(include_legacy=True):
+def legacy_paths():
+    from .config import AUTOSAVE_PATH,DATA_DIR,CACHE_DIR
+    return [AUTOSAVE_PATH,DATA_DIR/'recovery_backup_user_work.kcut',*(CACHE_DIR/'recovered').glob('*.kcut')]
+
+def inactive():
+    """(path, size) of every copy that may be cleared. The folder names its session, so nothing is opened."""
+    states={};result=[]
+    for path in root().glob('*/*/*.kcut'):
+        token=path.parent.parent.name
+        if not re.fullmatch('[a-f0-9]{32}',token) or not managed_regular(path):continue
+        if token not in states:states[token]=alive(token)
+        if not states[token]:result.append(path)
+    if not legacy_active():result+=[path for path in legacy_paths() if managed_regular(path)]
+    rows=[]
+    for path in result:
+        try:rows.append((path,path.stat().st_size))
+        except OSError:pass
+    return rows
+
+def entries(include_legacy=True,only=None):
     paths=list(root().glob('*/*/*.kcut'))
-    if include_legacy:
-        from .config import AUTOSAVE_PATH,DATA_DIR,CACHE_DIR
-        paths += [AUTOSAVE_PATH,DATA_DIR/'recovery_backup_user_work.kcut',*(CACHE_DIR/'recovered').glob('*.kcut')]
+    if include_legacy:paths+=legacy_paths()
+    if only is not None:paths=[path for path in paths if path.resolve()==only]
     result=[];sessions={};availability={}
     for path in paths:
         if not managed_regular(path):continue
@@ -165,15 +183,17 @@ def finish_legacy():
 def remove(path):
     path=Path(path)
     if not managed_regular(path):raise ValueError('Unsafe recovery file')
-    allowed={row['path'].resolve():row for row in entries()}
-    row=allowed.get(path.resolve())
+    row=next(iter(entries(only=path.resolve())),None)
     if row is None or row['active']:raise ValueError('This recovery copy is in use or is not managed by Kinetic Cut')
     if not managed_regular(row['path']):raise ValueError('Unsafe recovery file')
     row['path'].unlink()
 
-def clear_inactive():
-    count=size=0
-    for row in entries():
-        if row['active']:continue
-        remove(row['path']);count+=1;size+=row['size']
+def clear_inactive(progress=None):
+    count=size=0;rows=inactive()
+    for number,(path,length) in enumerate(rows):
+        if progress and number%25==0:progress(number,len(rows))
+        if not managed_regular(path):continue
+        try:path.unlink()
+        except OSError:continue
+        count+=1;size+=length
     return count,size

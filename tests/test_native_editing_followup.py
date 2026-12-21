@@ -55,8 +55,10 @@ class NativeEditingFollowupTests(unittest.TestCase):
                 # Body hit away from anchor/resize/rotate handles.
                 body=(center+preview._transform_geometry(item,rect)[1][2])/2
                 body+=(preview._transform_geometry(item,rect)[1][1]-center)*.25+(preview._transform_geometry(item,rect)[1][3]-center)*.25
-                old=item.transform.x; QTest.mousePress(preview,Qt.LeftButton,pos=body.toPoint()); self.assertEqual(preview.drag_mode,'move'); self.move(preview,(body+QPointF(10,0)).toPoint()); QTest.mouseRelease(preview,Qt.LeftButton,pos=(body+QPointF(10,0)).toPoint())
-                self.assertNotEqual(item.transform.x,old)
+                from kinetic_cut.watermark import position
+                place=lambda:position(p,item)               # A watermark moves the place on screen instead.
+                old=place().x; QTest.mousePress(preview,Qt.LeftButton,pos=body.toPoint()); self.assertEqual(preview.drag_mode,'move'); self.move(preview,(body+QPointF(10,0)).toPoint()); QTest.mouseRelease(preview,Qt.LeftButton,pos=(body+QPointF(10,0)).toPoint())
+                self.assertNotEqual(place().x,old)
 
     @unittest.skipUnless(os.name=='nt','Windows handle sharing')
     def test_seekable_read_handle_allows_rename_delete_without_losing_open_bytes(self):
@@ -84,11 +86,13 @@ class NativeEditingFollowupTests(unittest.TestCase):
 
     def test_graphic_export_preserves_preview_axis_scales_and_clockwise_rotation(self):
         from kinetic_cut.graphics import graphic_to_ass_events
+        from kinetic_cut.watermark import sync as sync_watermarks
         for name in GRAPHICS_CATALOG:
             with self.subTest(graphic=name):
                 item=TimelineItem('g','','video_1',0,5,role='graphic',graphic_type=name,graphic_data=default_graphic_data(name))
                 item.transform.scale=1.4; item.transform.scale_y=1.8; item.transform.rotation=37
-                events=graphic_to_ass_events(Project(timeline=[item]),item)
+                stage=Project(timeline=[item]); sync_watermarks(stage)
+                events=graphic_to_ass_events(stage,item)
                 from kinetic_cut.motion_presets import is_motion
                 if is_motion(name):
                     # Compositions use lossless alpha frames rather than ASS.

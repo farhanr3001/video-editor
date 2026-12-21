@@ -39,10 +39,10 @@ def begin(window):
         needs_download=False
     if not component.graphics_runtime():
         from .component_ui import offer
-        from .enhance_component import default_acceleration,ready as enhance_ready
-        if default_acceleration()!='CUDA' or enhance_ready():
-            QMessageBox.information(window,"Vocal Only","Vocal Only runs on an NVIDIA graphics card and needs the AI Enhance component installed with CUDA acceleration."); return
-        if not offer(window,'enhance') or not component.graphics_runtime():return
+        from .graphics_engine import supported
+        if not supported():
+            QMessageBox.information(window,"Vocal Only","Vocal Only needs an NVIDIA graphics card."); return
+        if not offer(window,'graphics') or not component.graphics_runtime():return
     project=window.project; pieces=same_audio(project,item); scope='one'
     if len(pieces)>1:
         scope=ask_scope(window,media,len(pieces))

@@ -130,6 +130,12 @@ class TimelineItem(IndexedRecord):
             elif isinstance(self.title_style,dict):self.title_style=CaptionStyle(**self.title_style)
         elif self.role=="graphic":
             if not isinstance(self.graphic_data,dict):self.graphic_data={}
+            kind=self.graphic_type.lower()
+            if 'timer' in kind or 'stopwatch' in kind:
+                # Stopwatch and Timer are two effects. Until 21 December 2026 one effect had a Type switch.
+                if 'stopwatch' not in kind and self.graphic_data.get('mode')=='Stopwatch':self.graphic_type='Stopwatch'
+                if isinstance(self.title_style,dict):self.title_style=CaptionStyle(**_known(CaptionStyle,self.title_style))
+                elif self.title_style is None:self.title_style=clock_style(self.graphic_data)
             if self.graphic_type.lower() in ('motion','motion composition'):
                 from .motion import validate,default_scene
                 self.graphic_data['scene']=validate(self.graphic_data.get('scene',default_scene()))
@@ -434,7 +440,8 @@ class Project(IndexedProject):
             item.fade_in=min(item.fade_in,item.duration); item.fade_out=min(item.fade_out,item.duration)
         self.touch()
 
-    def retime_items(self, ids: Iterable[str], speed: float, anchor="left") -> None:
+    def retime_items(self, ids: Iterable[str], speed: float, anchor="left", room=False) -> None:
+        """`room` lets clips grow past the start of the timeline; the caller moves them back."""
         ids=set(ids); speed=max(.1,min(8.,speed))
         items=[i for i in self.timeline if i.id in ids and not self.track_states.get(i.track,{}).get("locked")]
         # Linked pieces on one lane (audio with words cut out) keep their holes in step.
@@ -447,14 +454,16 @@ class Project(IndexedProject):
             if anchor=="right":
                 pivot=max(i.start+i.duration for i in lane)
                 for item in lane:
-                    end=pivot-(pivot-item.start-item.duration)*item.speed/speed; item.start=max(0.,end-item.duration)
+                    end=pivot-(pivot-item.start-item.duration)*item.speed/speed; item.start=end-item.duration if room else max(0.,end-item.duration)
             else:
                 pivot=min(i.start for i in lane)
                 for item in lane:item.start=pivot+(item.start-pivot)*item.speed/speed
         for item in items:
             end=item.start+item.duration; source_duration=item.source_duration
             duration=max(.05,source_duration/speed)
-            if anchor=="right":duration=min(duration,end); item.start=end-duration
+            if anchor=="right":
+                if not room:duration=min(duration,end)
+                item.start=end-duration
             ratio=duration/item.duration; item.duration=duration; item.speed=source_duration/duration
             from .keyframes import stretch
             stretch(item,ratio)
@@ -809,6 +818,7 @@ class Project(IndexedProject):
         items = []
         for x in raw.get("timeline", []):
             x = _known(TimelineItem, x)
+            if x.get("effects"):x["effects"]=[e for e in x["effects"] if not (isinstance(e,dict) and e.get("name") in REMOVED_EFFECTS)]
             x["crop"] = Crop(**_known(Crop, x.get("crop", {})))
             x["transform"] = Transform(**_known(Transform, x.get("transform", {})))
             items.append(TimelineItem(**x))
@@ -833,6 +843,22 @@ class Project(IndexedProject):
         project = cls(**_known(cls, raw))
         project.ensure_track_model()
         return project
+
+
+# Dropped when an older project is opened; the saved file is left as it is.
+REMOVED_EFFECTS = ("AI Enhance", "Party Hat", "Face Mask", "Puppy Ears & Nose", "Cat Ears & Whiskers", "AR Plague Mask")
+
+
+def clock_style(data: dict[str, Any]) -> CaptionStyle:
+    """The text style of a Timer or Stopwatch: the same settings a title has. Older timers kept a few loose
+    values (font, size, colour, glow, card); those are carried over once."""
+    return CaptionStyle(name="Timer",animation="none",position_x=.5,position_y=.5,font=str(data.get("font","Arial")),font_face="Bold",
+        size=round(float(data.get("font_size",72.))),color=str(data.get("color","#ffffff")),outline_width=0,shadow=0,shadow_enabled=False,
+        glow_enabled=bool(data.get("glow_enabled",False)),glow_follow_color=False,glow_color=str(data.get("glow_color","#55ffff")),
+        glow_radius=float(data.get("glow_radius",12.)),glow_opacity=float(data.get("glow_opacity",55.)),
+        background_enabled=bool(data.get("bg_enabled",True)),background_color=str(data.get("bg_color","#15181f")),
+        background_opacity=float(data.get("bg_opacity",88.)),background_outline=str(data.get("border_color","#3d8cff")),
+        background_outline_width=float(data.get("border_width",2.5)),background_radius=float(data.get("corner_radius",16.))/1080.)
 
 
 def _known(dataclass_type: type, values: dict[str, Any]) -> dict[str, Any]:

@@ -13,10 +13,10 @@ def refresh(surface,area):
         t.video_scroll.value(),t.audio_scroll.value(),t.subtitle_scroll.value(),repr(t.section_track_heights),
         frozenset(t.selected_ids),frozenset(t.retime_ids),t.selected_id,t.selected_transition_id,t.drag_mode,
         t.tool,t.blade_hover_id,t.blade_hover_caption,t.blade_hover_time,repr(t.roll_hover),repr(t.effect_hover),
-        repr(t.transition_hover),t._vfx_flash_item_id,t.provisional_track,repr(t._palette()))
+        repr(t.transition_hover),t._vfx_flash_item_id,t.provisional_track,repr(t._palette()),t.gap_tool.state())
     if not (t.selected_ids or t.selected_caption_ids or t.retime_ids or p.transitions
             or t.blade_hover_id or t.blade_hover_caption or t.roll_hover or t.effect_hover or t.transition_hover
-            or t._vfx_flash_item_id or t.provisional_track):
+            or t._vfx_flash_item_id or t.provisional_track or t.gap_tool.active):
         # Without editing affordances this contains only stationary dividers.
         # Navigation must not upload an otherwise empty viewport-sized image.
         signature=('dividers',t.viewport().size(),repr(t.section_track_heights),t.subtitle_extent,t.audio_extent,
@@ -72,6 +72,7 @@ def refresh(surface,area):
         for rect in (t._subtitle_divider_rect(),t._av_divider_rect()):
             if not rect.isEmpty():
                 painter.fillRect(rect,QColor(pal.get('timeline_divider','#0b0c0f')));painter.setPen(QColor(pal.get('border_subtle','#555860')));painter.drawLine(0,round(rect.center().y()),image.width(),round(rect.center().y()))
+        t.gap_tool.paint(painter)
     finally:painter.end()
     if not hasattr(surface,'affordances'):
         surface.affordances=surface.create('GpuImage.qml');surface.affordances.setVisible(True);surface.affordances.setZ(100005)

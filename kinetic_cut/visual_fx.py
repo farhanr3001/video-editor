@@ -238,11 +238,49 @@ def interpolate_progress(raw_t: float, easing: str) -> float:
     return t * t * (3.0 - 2.0 * t)
 
 
+# Effects whose end state is shown regardless of the playhead, while their target is
+# dragged in the viewer. Keyed by id(): never saved and gone as soon as the drag ends.
+HELD: set[int] = set()
+
+
+def zoom_targets(effect: dict[str, Any]) -> tuple[float, float]:
+    """Target scale for width and height. They are one value unless the link is off."""
+    x = float(effect.get("zoom_target", 1.35))
+    y = effect.get("zoom_target_y")
+    return x, (x if y is None or effect.get("zoom_linked", True) else float(y))
+
+
+def clip_box(project: Any, item: Any) -> tuple[float, float]:
+    """Width and height of a clip's picture as shares of the frame, before Visual FX."""
+    if project is None or getattr(item, "role", "") == "background":
+        return 1.0, 1.0
+    try:
+        media = project.media_by_id(item.media_id)
+        frame_w, frame_h = float(project.settings.width), float(project.settings.height)
+        full_w = float(media.width) if media and media.width else frame_w
+        full_h = float(media.height) if media and media.height else frame_h
+        crop = item.crop.clamped()
+        fit = max(frame_w / full_w, frame_h / full_h) * (0.92 if item.role == "facecam" else 1.0)
+        return (full_w * crop.width * fit * item.transform.scale / frame_w,
+                full_h * crop.height * fit * item.transform.effective_scale_y / frame_h)
+    except (AttributeError, TypeError, ValueError, ZeroDivisionError):
+        return 1.0, 1.0
+
+
 def evaluate_single_effect(effect: dict[str, Any], local_time: float, clip_duration: float,
-                           width: float = 1080.0, height: float = 1920.0) -> VisualFXTransform:
-    """Compute transform deltas for a single Visual FX effect at local_time."""
+                           width: float = 1080.0, height: float = 1920.0,
+                           box: tuple[float, float] = (1.0, 1.0)) -> VisualFXTransform:
+    """Compute transform deltas for a single Visual FX effect at local_time.
+
+    ``box`` is the clip's picture size as shares of the frame (see clip_box). The focal
+    point of a zoom is a place inside that picture, so it stays put while the clip grows.
+    """
     if not effect.get("enabled", True):
         return VisualFXTransform()
+    if id(effect) in HELD:
+        length = max(0.01, float(effect.get("duration", 1.0)))
+        peak = dict(effect, timing_mode="clip_start", start_time=0.0, duration=length, zoom_return=False, easing="Linear")
+        return evaluate_single_effect(peak, length, max(length, clip_duration), width, height, box)
 
     # Set only on the temporary copies of clips inside a retimed compound.
     rate = float(effect.get("_rate", 1.0))
@@ -310,24 +348,21 @@ def evaluate_single_effect(effect: dict[str, Any], local_time: float, clip_durat
     # --- Zooms ---
     if sub == "Zooms":
         z_start = float(effect.get("zoom_start", 1.0))
-        z_target = float(effect.get("zoom_target", 1.35))
-        current_zoom = z_start + (z_target - z_start) * eased
-        
-        tf.delta_scale = current_zoom - 1.0
-        tf.delta_scale_y = current_zoom - 1.0
-
-        cx = float(effect.get("center_x", 0.5))
-        cy = float(effect.get("center_y", 0.5))
-        if abs(current_zoom - 1.0) > 0.0001:
-            tf.delta_x = (0.5 - cx) * (current_zoom - 1.0)
-            tf.delta_y = (0.5 - cy) * (current_zoom - 1.0)
+        z_target, z_target_y = zoom_targets(effect)
+        tf.delta_scale = z_start + (z_target - z_start) * eased - 1.0
+        tf.delta_scale_y = z_start + (z_target_y - z_start) * eased - 1.0
 
         if name == "Zoom Bounce" and elapsed < duration:
             bounce_amp = float(effect.get("bounce_amplitude", 0.25))
-            decay = math.exp(-4.5 * progress)
-            tf.delta_scale += bounce_amp * decay * math.sin(4.0 * math.pi * progress)
-            tf.delta_scale_y = tf.delta_scale
-        elif name == "Zoom + Shake" and elapsed < duration:
+            spring = bounce_amp * math.exp(-4.5 * progress) * math.sin(4.0 * math.pi * progress)
+            tf.delta_scale += spring
+            tf.delta_scale_y += spring
+
+        # Growing around the focal point: the place under it does not move.
+        tf.delta_x = (0.5 - float(effect.get("center_x", 0.5))) * box[0] * tf.delta_scale
+        tf.delta_y = (0.5 - float(effect.get("center_y", 0.5))) * box[1] * tf.delta_scale_y
+
+        if name == "Zoom + Shake" and elapsed < duration:
             intensity = float(effect.get("shake_intensity", 15.0))
             shake_env = math.exp(-5.0 * progress)
             tf.delta_x += (intensity / max(1.0, width)) * shake_env * math.sin(24.0 * math.pi * elapsed)
@@ -427,19 +462,25 @@ def evaluate_single_effect(effect: dict[str, Any], local_time: float, clip_durat
 
 
 def evaluate_visual_fx(item: Any, local_time: float, width: float = 1080.0,
-                        height: float = 1920.0) -> VisualFXTransform:
-    """Compute the combined transform delta from all active Visual FX effects on an item."""
+                        height: float = 1920.0, project: Any = None) -> VisualFXTransform:
+    """Compute the combined transform delta from all active Visual FX effects on an item.
+
+    Pass ``project`` so a zoom's focal point is measured inside the clip's own picture.
+    """
     effects = getattr(item, "effects", [])
     if not effects:
         return VisualFXTransform()
 
     combined = VisualFXTransform()
     clip_dur = getattr(item, "duration", 1.0)
+    box = None
 
     for effect in effects:
         if not effect.get("enabled", True) or effect.get("category") != "Visual FX":
             continue
-        single = evaluate_single_effect(effect, local_time, clip_dur, width, height)
+        if box is None:
+            box = clip_box(project, item)
+        single = evaluate_single_effect(effect, local_time, clip_dur, width, height, box)
         if single.is_active:
             combined.is_active = True
             combined.delta_scale += single.delta_scale
@@ -457,8 +498,9 @@ def apply_visual_fx_to_transform(transform: Any, vfx: VisualFXTransform) -> None
     """Modify a clip's Transform in place with Visual FX deltas."""
     if not vfx.is_active:
         return
-    transform.scale = max(0.05, min(8.0, transform.scale * (1.0 + vfx.delta_scale)))
+    # Read the height first: with linked scale it follows ``scale`` and would be zoomed twice.
     effective_y = transform.effective_scale_y * (1.0 + vfx.delta_scale_y)
+    transform.scale = max(0.05, min(8.0, transform.scale * (1.0 + vfx.delta_scale)))
     transform.scale_y = max(0.05, min(8.0, effective_y))
     transform.x = max(-5.0, min(5.0, transform.x + vfx.delta_x))
     transform.y = max(-5.0, min(5.0, transform.y + vfx.delta_y))
@@ -467,7 +509,7 @@ def apply_visual_fx_to_transform(transform: Any, vfx: VisualFXTransform) -> None
     transform.yaw = transform.yaw + vfx.delta_yaw
 
 
-def bake_visual_fx_to_keyframes(item: Any, effect: dict[str, Any], fps: int = 30) -> bool:
+def bake_visual_fx_to_keyframes(item: Any, effect: dict[str, Any], fps: int = 30, project: Any = None) -> bool:
     """Sample an active Visual FX effect into native item.keyframes and deactivate effect."""
     from .keyframes import put
     if not effect.get("enabled", True):
@@ -495,10 +537,11 @@ def bake_visual_fx_to_keyframes(item: Any, effect: dict[str, Any], fps: int = 30
     base_x = item.transform.x
     base_y = item.transform.y
     base_rot = item.transform.rotation
+    box = clip_box(project, item)
 
     for step in range(steps + 1):
         t = start_t + step * dt
-        vfx = evaluate_single_effect(effect, t, clip_dur)
+        vfx = evaluate_single_effect(effect, t, clip_dur, box=box)
         sampled_scale = base_scale * (1.0 + vfx.delta_scale)
         sampled_scale_y = base_scale_y * (1.0 + vfx.delta_scale_y)
         sampled_x = base_x + vfx.delta_x
@@ -517,7 +560,7 @@ def bake_visual_fx_to_keyframes(item: Any, effect: dict[str, Any], fps: int = 30
     return True
 
 
-def visual_fx_synthetic_keyframes(item: Any, sample_fps: int = 30) -> dict[str, list[dict[str, Any]]]:
+def visual_fx_synthetic_keyframes(item: Any, sample_fps: int = 30, project: Any = None) -> dict[str, list[dict[str, Any]]]:
     """Generate synthetic keyframes from active Visual FX for FFmpeg export rendering."""
     effects = [e for e in getattr(item, "effects", []) if e.get("enabled", True) and e.get("category") == "Visual FX"]
     if not effects:
@@ -539,7 +582,7 @@ def visual_fx_synthetic_keyframes(item: Any, sample_fps: int = 30) -> dict[str, 
 
     for step in range(steps + 1):
         t = min(clip_dur, step * dt)
-        vfx = evaluate_visual_fx(item, t)
+        vfx = evaluate_visual_fx(item, t, project=project)
         keys["scale"].append({"time": t, "value": max(0.05, min(8.0, base_scale * (1.0 + vfx.delta_scale))), "interpolation": "Smooth"})
         keys["scale_y"].append({"time": t, "value": max(0.05, min(8.0, base_scale_y * (1.0 + vfx.delta_scale_y))), "interpolation": "Smooth"})
         keys["x"].append({"time": t, "value": max(-5.0, min(5.0, base_x + vfx.delta_x)), "interpolation": "Smooth"})

@@ -625,8 +625,14 @@ class MediaPanel(QWidget):
             self._watch_view_signature=(self.folder,self.watch_status.text(),tuple((m.id,m.path,m.thumbnail,m.duration,m.width,m.height) for m in media))
         else:self._watch_view_signature=None
         if not watching and self.folder!="project":
-            media=[MediaItem(**e["media"]) for e in self.power.data["media"] if e["folder"]==self.folder]
-            for folder in self.power.child_folders(self.folder):
+            # Searching from Master looks through every folder; inside a folder it stays in that folder.
+            everywhere=self.folder=="Master" and bool(self.search.text().strip()); wanted=self.search.text().casefold()
+            self._result_folders={}; media=[]
+            for e in self.power.data["media"]:
+                if e["folder"]==self.folder:media.append(MediaItem(**e["media"]))
+                elif everywhere and wanted in str(e["media"].get("name","")).casefold() and e["media"]["id"] not in self._result_folders:
+                    self._result_folders[e["media"]["id"]]=e["folder"]; media.append(MediaItem(**e["media"]))
+            for folder in ([f for f in sorted(self.power.data["folders"],key=str.casefold) if f!="Master" and wanted in f.rsplit("/",1)[-1].casefold()] if everywhere else self.power.child_folders(self.folder)):
                 name=folder.rsplit("/",1)[-1]; item=QListWidgetItem(name); item.setToolTip("Power Bin folder · double-click to open")
                 item.setData(Qt.UserRole+1,"folder"); item.setData(Qt.UserRole+2,folder); item.setIcon(lucide_icon("folder","#aeb1b8",58)); self.grid.addItem(item)
         media=sorted(media,key=lambda value:value.name.casefold())
@@ -634,6 +640,8 @@ class MediaPanel(QWidget):
             if self.search.text().casefold() not in m.name.casefold():continue
             # Power-bin files remain available to the current project on use.
             item=QListWidgetItem(m.name); item.setToolTip(m.path); item.setData(Qt.UserRole,m.id)
+            found_in=self.entry_folder(m.id) if not watching and self.folder!="project" else self.folder
+            if found_in!=self.folder:item.setToolTip(m.path+"\nIn Power Bin folder: "+found_in)
             item.setData(Qt.UserRole+1,"media")
             from .pool_tools import metadata
             item.setData(Qt.UserRole+3,metadata(m))
@@ -744,11 +752,15 @@ class MediaPanel(QWidget):
             if self._thumbnail_rebuild_paths and live():self._start_thumbnail_rebuild()
         worker=Worker(work);worker.cancel_callback=cancel.set
         worker.signals.result.connect(done);worker.signals.error.connect(failed);worker.signals.finished.connect(finished);self.window.start_worker(worker)
+    def entry_folder(self,media_id):
+        """The Power Bin folder a shown item lives in; a Master search also lists other folders' items."""
+        return getattr(self,'_result_folders',{}).get(media_id,self.folder)
     def displayed_media(self,item):
         id=item.data(Qt.UserRole)
         if self.is_watch():return self.watch_folders.resolve(id)
         if self.folder=="project":return self.window.project.media_by_id(id)
-        entry=next((e for e in self.power.data["media"] if e["folder"]==self.folder and e["media"]["id"]==id),None)
+        folder=self.entry_folder(id)
+        entry=next((e for e in self.power.data["media"] if e["folder"]==folder and e["media"]["id"]==id),None)
         return MediaItem(**entry["media"]) if entry else None
     def rename_media(self,item):
         if self.is_watch():return
@@ -759,7 +771,7 @@ class MediaPanel(QWidget):
         if self.folder=="project":media.name=name.strip(); self.window.model_changed()
         else:
             for entry in self.power.data["media"]:
-                if entry["folder"]==self.folder and entry["media"]["id"]==media.id:entry["media"]["name"]=name.strip()
+                if entry["folder"]==self.entry_folder(media.id) and entry["media"]["id"]==media.id:entry["media"]["name"]=name.strip()
             self.power.save()
         self.refresh()
     def open_file_location(self,item):
@@ -883,7 +895,8 @@ class MediaPanel(QWidget):
         if self.is_watch():return
         ids={i.data(Qt.UserRole) for i in self.selected_media_items()}
         from .pool_removal import remove
-        remove(self,ids,self.folder)
+        if self.folder=="project":remove(self,ids,self.folder); return
+        for folder in sorted({self.entry_folder(i) for i in ids}):remove(self,{i for i in ids if self.entry_folder(i)==folder},folder)
     def append_item(self,media_id):
         media_id=self.materialize(media_id); p=self.window.project; media=self.resolve_media(media_id)
         if not media:return
@@ -1310,7 +1323,7 @@ def build_workspace(w):
     controls=QHBoxLayout(); controls.addStretch(); controls.addWidget(tool_button("skip-back",lambda:w.seek(max(0,w.project.playhead-1/w.project.settings.fps)),"Previous frame")); controls.addWidget(tool_button("square",w.stop,"Stop · K")); w.play_button=tool_button("play",w.toggle_play,"Play / Pause · Space"); controls.addWidget(w.play_button); controls.addWidget(tool_button("skip-forward",lambda:w.seek(w.project.playhead+1/w.project.settings.fps),"Next frame")); w.loop_button=tool_button("repeat",lambda checked:setattr(w.transport,"loop",checked),"Loop timeline playback",True); controls.addWidget(w.loop_button); controls.addStretch(); vr.addLayout(controls); w.viewer_split.addWidget(viewer)
     tl=QWidget(); w.timeline_panel=tl; tl.setObjectName("timelinePanel"); layout=QVBoxLayout(tl); layout.setContentsMargins(0,0,0,0); layout.setSpacing(0); bar=QHBoxLayout(); w.timeline_bar=bar; bar.setContentsMargins(6,4,14,4)
     w.tool_group=QButtonGroup(w)
-    for attr,icon,mode,hint in [("select_tool","mouse-pointer-2","select","Selection · A"),("blade_tool","razor","blade","Cut/Split · B")]:
+    for attr,icon,mode,hint in [("select_tool","mouse-pointer-2","select","Selection · A"),("blade_tool","razor","blade","Cut/Split · B"),("gaps_tool","fold-horizontal","gaps","Delete Gaps · Shift+G · click the highlighted gaps, then right-click or press Delete")]:
         b=tool_button(icon,lambda checked=False,m=mode:w.set_timeline_tool(m),hint,True); setattr(w,attr,b); w.tool_group.addButton(b); bar.addWidget(b)
     w.select_tool.setChecked(True)
     w.transform_box_tool=tool_button("box-select",lambda checked:w.preview.set_transform_controls_visible(checked and not w.transport.playing and w.current_page==0),"Show on-screen transform controls",True); w.transform_box_tool.setChecked(True); bar.insertWidget(1,w.transform_box_tool)
@@ -1328,7 +1341,7 @@ def build_workspace(w):
     bar.addWidget(undo_tool); bar.addWidget(redo_tool)
     w.fullscreen_timeline=tool_button('maximize-2',lambda checked:w.timeline_workspace.toggle(checked),'Fullscreen timeline',True)
     w.fullscreen_timeline.setAccessibleName('Fullscreen timeline');bar.addWidget(w.fullscreen_timeline)
-    w.timeline_edit_tools=[w.select_tool,w.transform_box_tool,w.crop_tool,w.auto_layout_tool,w.blade_tool,w.retime_button,w.link_toggle,w.snap_tool,undo_tool,redo_tool]
+    w.timeline_edit_tools=[w.select_tool,w.transform_box_tool,w.crop_tool,w.auto_layout_tool,w.blade_tool,w.gaps_tool,w.retime_button,w.link_toggle,w.snap_tool,undo_tool,redo_tool]
     w.timeline_edit_tools.append(w.fullscreen_timeline)
     # Only present while layers are hidden; the count says how many.
     w.show_layers_button=button("Show all layers",lambda:w.timeline.show_layers(),quiet=True); w.show_layers_button.setIcon(lucide_icon("unfold-vertical"))

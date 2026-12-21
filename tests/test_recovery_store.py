@@ -82,6 +82,15 @@ class RecoveryCopies(unittest.TestCase):
         with patch.object(store,'alive',return_value=False):
             self.assertTrue(store.has_crashed());self.assertTrue(store.entries()[0]['crashed'])
         store.finish(token);self.assertFalse(store.has_crashed());self.assertFalse(store.entries()[0]['crashed'])
+    def test_clearing_many_copies_never_opens_them(self):
+        # Clearing used to re-read every copy for each one deleted, which took hours.
+        active=store.session();kept=store.save(self.project,active);gone=[]
+        for _ in range(3):
+            token=store.session();gone.append(store.save(self.project,token));store.finish(token)
+        real=json.loads
+        with patch.object(store.json,'loads',side_effect=lambda text,*a,**k:real(text,*a,**k) if len(text)<400 else self.fail('read a whole copy')):
+            self.assertEqual({path for path,_ in store.inactive()},set(gone));self.assertEqual(store.clear_inactive()[0],3)
+        self.assertTrue(kept.exists());self.assertFalse(any(path.exists() for path in gone))
     def test_explicit_clear_only_removes_inactive_managed_copies(self):
         first=store.session();second=store.session();a=store.save(self.project,first);b=store.save(self.project,second);store.finish(first)
         count,size=store.clear_inactive();self.assertEqual(count,1);self.assertGreater(size,0);self.assertFalse(a.exists());self.assertTrue(b.exists())

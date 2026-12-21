@@ -32,15 +32,12 @@ class _ComponentJob(QObject):
     result=Signal(object)
     error=Signal(str)
 
-    def __init__(self,key,cancel,acceleration=None):
-        super().__init__(); self.key=key; self.cancel=cancel; self.worker=None;self.acceleration=acceleration
+    def __init__(self,key,cancel):
+        super().__init__(); self.key=key; self.cancel=cancel; self.worker=None
 
     def start(self,owner):
         from .ui import Worker
-        if self.key=='enhance':
-            from .enhance_component import install
-            worker=Worker(install,self.progress.emit,self.cancel,acceleration=self.acceleration)
-        else:worker=Worker(feature_packs.install,self.key,self.progress.emit,self.cancel)
+        worker=Worker(feature_packs.install,self.key,self.progress.emit,self.cancel)
         self.worker=worker; _jobs[self.key]=self; active_downloads.add(self.key)
         worker.signals.result.connect(self.complete,Qt.QueuedConnection)
         worker.signals.error.connect(self.failed,Qt.QueuedConnection)
@@ -72,7 +69,7 @@ class InstallComponentDialog(QDialog):
         super().__init__(parent); self.key = key; self.cancel = threading.Event(); self.running = False; self._closed=False; self._job=None
         item = feature_packs.manifest().get(key, {})
         name = item.get('name', {
-                                 'vision':'Face / background tools','vocals':'Vocal separation','enhance':'AI Enhance','speech':'Caption model (large-v3-turbo)','offline-speech':'Offline English voice'}[key])
+                                 'vision':'Face / background tools','vocals':'Vocal separation','graphics':'NVIDIA graphics engine','speech':'Caption model (large-v3-turbo)','offline-speech':'Offline English voice'}[key])
         self.setWindowTitle('Download ' + name); self.resize(510,260)
         layout = QVBoxLayout(self)
         self.status = QLabel(name + ' is an optional download.'); self.status.setWordWrap(True); layout.addWidget(self.status)
@@ -80,19 +77,9 @@ class InstallComponentDialog(QDialog):
             info = f"Download: {item['download_bytes']/1e6:.1f} MB\nInstalled size: {item['installed_bytes']/1e6:.1f} MB"
         else:info = 'Installed size: about ' + size_label(estimated_bytes(key))
         if key=='speech':info='Download and installed size: about '+size_label(estimated_bytes('speech'))+'\n\n'+SPEECH_INFO
-        if key=='enhance':info='Download: approximately 350-450 MB\n'+info+'\nLocal GPU restoration with motion-aware stabilization; playback uses cached frames.'
+        if key=='graphics':info='Download: approximately 2.5 GB\n'+info+'; allow 12 GB free for setup.\n\nRuns Vocal Only and caption generation on your NVIDIA graphics card.'
         if key=='offline-speech':info+='\n\nA natural English female voice that works without an internet connection after download. Your text stays on this computer. This is a separate voice, not an offline copy of the online narrators.\n\nPiper / eSpeak NG; LJ Speech dataset (public domain). Notices are included with the download.'
         details = QLabel(info + '\nYour projects, sources and Power Bin are preserved.'); details.setWordWrap(True); layout.addWidget(details)
-        self.cuda=None
-        if key=='enhance':
-            from .enhance_component import default_acceleration,runtime_ready,component_root
-            reuse=runtime_ready(component_root())
-            self.cuda=QCheckBox('NVIDIA CUDA acceleration (larger download)');self.cuda.setChecked(default_acceleration()=='CUDA');layout.addWidget(self.cuda)
-            self.cuda.setVisible(not reuse)
-            def update_estimate():
-                estimate='Download: approximately 10 MB of lightweight models.\nYour existing GPU runtime will be reused.' if reuse else 'Download: approximately 2.5 GB\nInstalled: approximately 5 GB; allow 12 GB free for setup.' if self.cuda.isChecked() else 'Download: approximately 350-450 MB\nInstalled: approximately 1.6 GB; allow 4 GB free for setup.'
-                details.setText(estimate+'\nAll processing is local. Preparation can take time; playback uses cached frames. No download starts until you confirm.')
-            self.cuda.toggled.connect(update_estimate);update_estimate()
         self.progress = QProgressBar(); self.progress.setRange(0,100); self.progress.setValue(0); self.progress.setFormat('%p%'); layout.addWidget(self.progress)
         row = QHBoxLayout(); layout.addLayout(row); row.addStretch()
         self.cancel_button = QPushButton('Cancel'); self.cancel_button.clicked.connect(self.reject); row.addWidget(self.cancel_button)
@@ -103,8 +90,7 @@ class InstallComponentDialog(QDialog):
         if self.key in active_downloads:
             self.status.setText('This component is already downloading. Wait for it to finish.'); return
         self.running = True; self.confirm.setEnabled(False)
-        acceleration=('CUDA' if self.cuda.isChecked() else 'DirectML') if self.cuda else None
-        self._job=_ComponentJob(self.key,self.cancel,acceleration)
+        self._job=_ComponentJob(self.key,self.cancel)
         self._job.progress.connect(self.update_progress,Qt.QueuedConnection)
         self._job.result.connect(self.complete,Qt.QueuedConnection)
         self._job.error.connect(self.failed,Qt.QueuedConnection)
@@ -262,10 +248,7 @@ def estimated_bytes(key):
     item = feature_packs.manifest().get(key, {})
     if item.get('installed_bytes'):
         return int(item['installed_bytes'])
-    if key == 'enhance':
-        from .enhance_component import default_acceleration
-        return 4_950_000_000 if default_acceleration() == 'CUDA' else 1_700_000_000
-    return {'vision': 354_000_000, 'vocals': 1_167_000_000, 'speech': 1_621_670_079}[key]
+    return {'graphics': 4_900_000_000, 'vision': 354_000_000, 'vocals': 1_167_000_000, 'speech': 1_621_670_079}[key]
 
 
 CATALOG = (
@@ -276,8 +259,8 @@ CATALOG = (
      'Background removal and face effects (masks, big eyes, face twist).'),
     ('vocals', 'Vocal separation', 'audio-waveform',
      'Separates voices from music and noise for the Vocal Only effect.'),
-    ('enhance', 'AI Enhance', 'sparkles',
-     'Local video restoration: denoise, deblur, sharpen and upscale.'),
+    ('graphics', 'NVIDIA graphics engine', 'zap',
+     'Runs Vocal Only and caption generation on your graphics card.'),
 )
 
 _STYLE = """

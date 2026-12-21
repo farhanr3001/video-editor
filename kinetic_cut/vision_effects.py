@@ -6,14 +6,10 @@ from PySide6.QtCore import Qt,QPointF,QRectF
 from PySide6.QtGui import QImage,QPainter,QPainterPath,QColor,QPen,QPolygonF
 import numpy as np
 
-# Legacy accessory names remain readable in saved projects, but are no longer
-# offered in the library. Do not silently rewrite the user's saved projects.
-ACCESSORY_NAMES={'Puppy Ears & Nose','Cat Ears & Whiskers'}
-AR_NAMES={'AR Plague Mask','AR Pixel Glasses'}
-POSE_NAMES=ACCESSORY_NAMES|AR_NAMES
-MESH_NAMES={'Custom Face'}
-NAMES={'Remove Person Background','Party Hat','Face Mask','Big Eyes','Big Nose','Big Lips','Face Twist'} | POSE_NAMES | MESH_NAMES
-FACE_NAMES=NAMES-{'Remove Person Background'}
+# Person background removal is the only effect left on this prepared-frame path. Every face filter is tracked and
+# drawn by the graphics card (face_filters.py); the processor-drawn accessories, masks and warps were retired on
+# 20 December 2026. Their names in old projects are ignored: the clip shows unfiltered.
+NAMES={'Remove Person Background'}
 
 def fingerprint(media):
     path=Path(media.path).resolve(); stat=path.stat()
@@ -72,7 +68,7 @@ def mesh_data(root):
 def valid_effect(effect,media,item):
     analysis=effect.get('analysis',{})
     name=effect.get('name')
-    return valid(analysis,media,item,name in POSE_NAMES,name in MESH_NAMES)
+    return valid(analysis,media,item)
 
 from .image_cache import FileImageCache
 
@@ -90,15 +86,13 @@ def status(item,media,source_time):
     if any(not valid_effect(e,media,item) for e in effects):return 'Effect needs analysis â€” use Re-analyse in Effects'
     a=effects[0]['analysis']
     if any(e['name']=='Remove Person Background' for e in effects) and mask_image(a['root'],frame_index(a,source_time)).isNull():return 'Background cache missing â€” use Re-analyse in Effects'
-    if any(e['name'] in FACE_NAMES for e in effects):
-        if not face_data(a['root'])[frame_index(a,source_time)]:return 'Face not detected â€” face filter hidden'
     return ''
 
 def apply(image,item,media,source_time):
     effects=active(item)
     if not effects or any(not valid_effect(e,media,item) for e in effects):return image
     if image.isNull():return image
-    a=effects[0]['analysis']; index=frame_index(a,source_time); points=face_data(a['root'])[index]; names={e['name'] for e in effects}
+    a=effects[0]['analysis']; index=frame_index(a,source_time); names={e['name'] for e in effects}
     result=image.convertToFormat(QImage.Format_RGBA8888).copy(); width=result.width(); height=result.height()
     if 'Remove Person Background' in names:
         mask=mask_image(a['root'],index)
@@ -110,74 +104,8 @@ def apply(image,item,media,source_time):
             bpl=mask.bytesPerLine()
             values=np.frombuffer(mask.constBits(),dtype=np.uint8).reshape(height,bpl)[:,:width] if bpl!=width else np.frombuffer(mask.constBits(),dtype=np.uint8).reshape(height,width)
             pixels[:,:,3]=(pixels[:,:,3].astype(np.uint16)*values//255).astype(np.uint8)
-    if points and names&MESH_NAMES:
-        from .custom_face import apply_custom_face
-        for effect in effects:
-            if effect['name']=='Custom Face':
-                mesh_analysis=effect['analysis']
-                mesh_index=frame_index(mesh_analysis,source_time)
-                apply_custom_face(result,mesh_data(mesh_analysis['root'])[mesh_index],effect)
-    if points and 'Big Eyes' in names:
-        pixels=np.frombuffer(result.bits(),dtype=np.uint8).reshape(height,width,4)
-        original=pixels.copy(); face_width=abs(points[5][0]-points[4][0])*width
-        for centre in (points[8],points[9]):
-            cx,cy=centre[0]*width,centre[1]*height; radius=max(3,face_width*.18)
-            x0=max(0,int(cx-radius)); x1=min(width,int(cx+radius+1)); y0=max(0,int(cy-radius)); y1=min(height,int(cy+radius+1))
-            if x1<=x0 or y1<=y0:continue
-            yy,xx=np.mgrid[y0:y1,x0:x1]; dx=xx-cx; dy=yy-cy; r=np.sqrt(dx*dx+dy*dy)/radius; factor=np.where(r<1,.55+.45*r*r,1.)
-            sx=np.clip(cx+dx*factor,0,width-1); sy=np.clip(cy+dy*factor,0,height-1); ix=sx.astype(int); iy=sy.astype(int); fx=(sx-ix)[...,None]; fy=(sy-iy)[...,None]
-            pixels[y0:y1,x0:x1]=np.rint(original[iy,ix]*(1-fx)*(1-fy)+original[iy,np.minimum(ix+1,width-1)]*fx*(1-fy)+original[np.minimum(iy+1,height-1),ix]*(1-fx)*fy+original[np.minimum(iy+1,height-1),np.minimum(ix+1,width-1)]*fx*fy).astype(np.uint8)
-    if points:
-        fw=max(3,math.hypot((points[5][0]-points[4][0])*width,(points[5][1]-points[4][1])*height))
-        fh=max(3,math.hypot((points[3][0]-points[2][0])*width,(points[3][1]-points[2][1])*height))
-        angle=math.atan2((points[1][1]-points[0][1])*height,(points[1][0]-points[0][0])*width)
-        # Stable order, independent of inspector stack ordering, matches Big Eyes.
-        for name,centre,rx,ry in (('Big Nose',points[6],fw*.26,fh*.23),('Big Lips',points[7],fw*.34,fh*.18),('Face Twist',points[6],fw*.62,fh*.58)):
-            if name in names:warp_face(result,centre,rx,ry,angle,twist=name=='Face Twist')
-    if points and names&ACCESSORY_NAMES:
-        from .face_accessories import paint_accessories
-        paint_accessories(result,geometry_data(a['root'])[index],names & ACCESSORY_NAMES)
-    if points and names&AR_NAMES:
-        from .ar_face_filters import paint_ar_filters
-        paint_ar_filters(result,geometry_data(a['root'])[index],names & AR_NAMES)
-    if points and names&{'Party Hat','Face Mask'}:
-        painter=QPainter(result); painter.setRenderHint(QPainter.Antialiasing)
-        left,right,forehead,chin,side1,side2,nose,mouth,*_=points
-        fw=max(10,math.hypot((side2[0]-side1[0])*width,(side2[1]-side1[1])*height)); fh=max(10,math.hypot((chin[0]-forehead[0])*width,(chin[1]-forehead[1])*height))
-        angle=math.degrees(math.atan2((right[1]-left[1])*height,(right[0]-left[0])*width))
-        if 'Party Hat' in names:
-            painter.save(); painter.translate(forehead[0]*width,forehead[1]*height); painter.rotate(angle)
-            path=QPainterPath(); path.moveTo(-fw*.48,fh*.08); path.lineTo(0,-fh*.65); path.lineTo(fw*.48,fh*.08); path.closeSubpath()
-            painter.setPen(QPen(QColor('#f4eeff'),max(1,fw*.012))); painter.setBrush(QColor('#a652ef')); painter.drawPath(path)
-            painter.setPen(QPen(QColor('#55ffff'),max(2,fw*.07))); painter.drawLine(QPointF(-fw*.29,-fh*.2),QPointF(fw*.23,-fh*.3)); painter.setBrush(QColor('#ffdf55')); painter.setPen(Qt.NoPen); painter.drawEllipse(QPointF(0,-fh*.65),fw*.065,fw*.065); painter.restore()
-        if 'Face Mask' in names:
-            painter.save(); painter.translate((nose[0]+mouth[0])/2*width,(nose[1]+chin[1])/2*height); painter.rotate(angle)
-            rect=QRectF(-fw*.43,-fh*.14,fw*.86,fh*.34); painter.setPen(QPen(QColor('#6fd9e5'),max(1,fw*.01))); painter.setBrush(QColor('#212b45')); painter.drawRoundedRect(rect,fw*.08,fh*.08)
-            painter.setPen(QPen(QColor('#7086a0'),max(1,fw*.009)))
-            for offset in (0,.07,.14):painter.drawLine(QPointF(-fw*.32,fh*(-.06+offset)),QPointF(fw*.32,fh*(-.06+offset)))
-            painter.restore()
-        painter.end()
     return result
 
-
-def warp_face(image,centre,rx,ry,angle=0.,twist=False):
-    """Bilinear, smooth-edge inverse warp, including alpha; no extra model."""
-    width,height=image.width(),image.height(); cx,cy=centre[0]*width,centre[1]*height
-    radius=max(3,rx,ry); rx=max(3,rx); ry=max(3,ry)
-    x0=max(0,int(cx-radius-1)); x1=min(width,int(cx+radius+2)); y0=max(0,int(cy-radius-1)); y1=min(height,int(cy+radius+2))
-    if x1<=x0 or y1<=y0:return
-    pixels=np.frombuffer(image.bits(),dtype=np.uint8).reshape(height,width,4); original=pixels.copy()
-    yy,xx=np.mgrid[y0:y1,x0:x1]; dx=xx-cx; dy=yy-cy; co,si=math.cos(angle),math.sin(angle)
-    u=(co*dx+si*dy)/rx; v=(-si*dx+co*dy)/ry; radius2=u*u+v*v
-    blend=np.maximum(0,1-radius2)**2
-    if twist:
-        theta=-.95*blend; c=np.cos(theta); s=np.sin(theta); u,v=u*c-v*s,u*s+v*c
-    else:
-        factor=1-.5*blend; u=u*factor; v=v*factor
-    sx=np.clip(cx+co*u*rx-si*v*ry,0,width-1); sy=np.clip(cy+si*u*rx+co*v*ry,0,height-1)
-    ix=sx.astype(int); iy=sy.astype(int); fx=(sx-ix)[...,None]; fy=(sy-iy)[...,None]
-    sampled=original[iy,ix]*(1-fx)*(1-fy)+original[iy,np.minimum(ix+1,width-1)]*fx*(1-fy)+original[np.minimum(iy+1,height-1),ix]*(1-fx)*fy+original[np.minimum(iy+1,height-1),np.minimum(ix+1,width-1)]*fx*fy
-    pixels[y0:y1,x0:x1]=np.where((radius2<1)[...,None],np.rint(sampled).astype(np.uint8),original[y0:y1,x0:x1])
 
 def decoded_frames(stream,size,cancel,timeout=90):
     """Bounded reads keep Cancel responsive even when a decoder emits nothing."""
@@ -209,9 +137,8 @@ def decoded_frames(stream,size,cancel,timeout=90):
     finally:finished.set()
 
 def prepare_export(project,ffmpeg,progress,cancel,cached_only=False):
-    from .enhance import active as enhance_active,prepare_export as enhance_export
     from .tracking_effect import render_effects as tracking_active, apply as apply_tracking, export_error as tracking_export_error, prune as prune_tracking, follow_effect, effective_crop, crop_source, VISION_CONFLICT_ERROR
-    if not any(active(item) or tracking_active(item) or enhance_active(item) for item in project.timeline):return {}
+    if not any(active(item) or tracking_active(item) for item in project.timeline):return {}
     import threading
     cancel=cancel or threading.Event()
     from .config import CACHE_DIR
@@ -221,7 +148,7 @@ def prepare_export(project,ffmpeg,progress,cancel,cached_only=False):
     from .exporter import _crop_filter
     import av
     from fractions import Fraction
-    result=enhance_export(project,ffmpeg,progress,cancel,cached_only=cached_only)
+    result={}
     for item in project.timeline:
         if item.id in result:continue
         effects=active(item)

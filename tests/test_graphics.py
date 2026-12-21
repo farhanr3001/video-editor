@@ -207,9 +207,7 @@ class GraphicsUnitTests(unittest.TestCase):
         self.assertTrue(self.w.inspector.sec_timer.isVisible())
         self.assertFalse(self.w.inspector.sec_circle.isVisible())
 
-        # Change timer mode to Stopwatch
-        self.w.inspector.gt_mode.setCurrentText("Stopwatch")
-        self.assertEqual(timer_item.graphic_data.get("mode"), "Stopwatch")
+        self.assertFalse(hasattr(self.w.inspector, 'gt_mode'))   # Stopwatch is its own effect now
 
     def test_effects_panel_ordering_and_icons(self):
         """Verify Graphics is at bottom of category list and bottom of All Effects, with distinct icons."""
@@ -240,59 +238,6 @@ class GraphicsUnitTests(unittest.TestCase):
             from kinetic_cut.icons import lucide_icon
             icon = lucide_icon(icon_name)
             self.assertFalse(icon.isNull(), f"Icon {icon_name} for {gname} could not be loaded")
-
-    def test_timer_countdown_sync_and_glow(self):
-        """Verify Timer countdown syncs target duration and Stopwatch disables it, plus font glow."""
-        self.w.add_graphic_object("Timer / Countdown", "video_1", 0.0)
-        timer_item = self.w.project.timeline[-1]
-        self.w.select_item(timer_item.id)
-        self.app.processEvents()
-
-        # Default mode is Countdown, duration 10.0s
-        self.assertEqual(timer_item.graphic_data.get("mode"), "Countdown")
-        self.assertEqual(timer_item.graphic_data.get("duration"), 10.0)
-        self.assertTrue(self.w.inspector.gt_dur.isEnabled())
-
-        # Edit duration via inspector
-        self.w.inspector.graphic_duration.change(15.0)
-        self.assertEqual(timer_item.duration, 15.0)
-        self.assertEqual(timer_item.graphic_data.get("duration"), 15.0)
-        self.assertEqual(self.w.inspector.gt_dur.spin.value(), 15.0)
-
-        # Switch to Stopwatch
-        self.w.inspector.gt_mode.setCurrentText("Stopwatch")
-        self.assertEqual(timer_item.graphic_data.get("mode"), "Stopwatch")
-        # Target duration should now be disabled (greyed out)
-        self.assertFalse(self.w.inspector.gt_dur.isEnabled())
-
-        # Switch back to Countdown
-        self.w.inspector.gt_mode.setCurrentText("Countdown")
-        self.assertEqual(timer_item.graphic_data.get("mode"), "Countdown")
-        self.assertTrue(self.w.inspector.gt_dur.isEnabled())
-        self.assertEqual(timer_item.graphic_data.get("duration"), 15.0)
-
-        # Test Font Glow
-        self.assertFalse(timer_item.graphic_data.get("glow_enabled", False))
-        self.w.inspector.gt_glow_enable.setChecked(True)
-        self.app.processEvents()
-        self.assertTrue(timer_item.graphic_data.get("glow_enabled"))
-        self.assertEqual(timer_item.graphic_data.get("glow_radius"), 12.0)
-        self.assertEqual(timer_item.graphic_data.get("glow_opacity"), 55.0)
-        self.assertTrue(self.w.inspector.gt_glow_color.isEnabled())
-
-        # Change glow color
-        self.w.inspector.edit_graphic_prop("glow_color", "#ff00ff")
-        self.assertEqual(timer_item.graphic_data.get("glow_color"), "#ff00ff")
-
-        # Test rendering with glow at playhead 2.0s
-        self.w.seek(2.0)
-        self.app.processEvents()
-        self.assertIn(("graphic", timer_item.id), self.w.preview.text_rects)
-
-        # Test ASS generation includes glow event
-        from kinetic_cut.exporter import _ass_color
-        ass_events = graphic_to_ass_events(self.w.project, timer_item)
-        self.assertTrue(any(r"\blur12" in evt and _ass_color("#ff00ff").upper() in evt.upper() for evt in ass_events))
 
 
 if __name__ == "__main__":

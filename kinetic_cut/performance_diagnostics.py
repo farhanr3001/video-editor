@@ -143,12 +143,11 @@ def run_blur_pan(output,project_path):
      movie.seek(5300000);frame=next(movie.decode(video=0));pixels=frame.to_ndarray(format='rgb24')
     image=QImage(pixels.data,frame.width,frame.height,pixels.strides[0],QImage.Format_RGB888).copy()
     rows=[]
-    for count,inspector,enhanced in ((1,False,False),(1,True,False),(6,False,False),(1,False,True)):
+    for count,inspector in ((1,False),(1,True),(6,False)):
      c=PreviewCanvas();c.resize(1000,650);c.transport=SimpleNamespace(playing=False,scrubbing=False)
      p=Project(media=[MediaItem('m',media_path,'video','actual webcam source',17,frame.width,frame.height)]);p.video_tracks=[f'video_{n+1}' for n in range(count)]
      p.timeline=[TimelineItem(str(n),'m',track,0,10) for n,track in enumerate(p.video_tracks)]
-     from .enhance import default_effect
-     for item in p.timeline:item.effects=([default_effect()] if enhanced else [])+[dict(name='Gaussian Blur',enabled=True,horizontal=12,vertical=12,inspector_background_blur=inspector)]
+     for item in p.timeline:item.effects=[dict(name='Gaussian Blur',enabled=True,horizontal=12,vertical=12,inspector_background_blur=inspector)]
      c.set_project(p);c.active_frames={i.id:'source' for i in p.timeline};c.frames={'source':image};c.transform_controls_visible=False
      with patch.object(c.composition_cache,'request',return_value=None) as warm:
       c.show();QTest.qWait(50);c.repaint();warm.reset_mock();samples=[]
@@ -159,7 +158,7 @@ def run_blur_pan(output,project_path):
         start=time.perf_counter();QApplication.sendEvent(c,event);c.repaint();samples.append((time.perf_counter()-start)*1000)
        calls=blur.call_count
       QTest.mouseRelease(c,Qt.MiddleButton,pos=__import__('PySide6.QtCore',fromlist=['QPoint']).QPoint(440,320))
-      rows.append(dict(layers=count,inspector_blur=inspector,enhance_stack=enhanced,median_ms=sorted(samples)[len(samples)//2],max_ms=max(samples),blur_calls_during_pan=calls,composition_warm_requests=warm.call_count,pan=[c.view_pan.x(),c.view_pan.y()]))
+      rows.append(dict(layers=count,inspector_blur=inspector,median_ms=sorted(samples)[len(samples)//2],max_ms=max(samples),blur_calls_during_pan=calls,composition_warm_requests=warm.call_count,pan=[c.view_pan.x(),c.view_pan.y()]))
       c.grab().save(str(out/f'pan-{count}-{inspector}.png'))
      c.composition_cache.close();c.close();c.deleteLater();app.processEvents()
     report=dict(passed=all(row['blur_calls_during_pan']==0 and row['composition_warm_requests']==0 for row in rows),frozen=bool(getattr(sys,'frozen',False)),source=media_path,decoded_dimensions=[frame.width,frame.height],cases=rows)

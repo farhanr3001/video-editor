@@ -35,7 +35,7 @@ class ClipScroll(QObject):
 
 
 def roll_pair(view,pos):
-    if pos.x()<view.LABEL_WIDTH or view.tool=='blade':return None
+    if pos.x()<view.LABEL_WIDTH or view.tool in ('blade','gaps'):return None
     track=view.track_at(pos)
     if not track or view._state(track).get('locked'):return None
     row=view.track_rect(track)

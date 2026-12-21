@@ -92,7 +92,7 @@ class RemotePreview(Surface):
         for item in active.values():
             if not item or item.role in ('title','graphic'):continue
             shown=evaluated(item,at-item.start)
-            fx=evaluate_visual_fx(shown,at-item.start,p.settings.width,p.settings.height)
+            fx=evaluate_visual_fx(shown,at-item.start,p.settings.width,p.settings.height,p)
             if fx.is_active:
                 shown=copy.copy(shown);shown.transform=copy.copy(shown.transform);apply_visual_fx_to_transform(shown.transform,fx)
             rect=frame if shown.role=='background' else c._layer_rect(shown,self.identity_image,frame,shown.role=='facecam')

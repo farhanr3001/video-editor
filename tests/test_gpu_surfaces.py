@@ -303,7 +303,7 @@ class GpuSurfaceTests(unittest.TestCase):
         self.assertTrue(shader_supported(item))
         item.effects=[dict(name='Gaussian Blur',horizontal=55,vertical=6,blend=72)]
         self.assertTrue(shader_supported(item))
-        for effect in ('AI Enhance','Green Screen','Face Blur','Tracking Blur','Film Color'):
+        for effect in ('Green Screen','Face Blur','Tracking Blur','Film Color'):
             item.effects=[dict(name=effect)];self.assertFalse(shader_supported(item),effect)
         item.effects=[dict(name='Gaussian Blur'),dict(name='Gaussian Blur')]
         self.assertFalse(shader_supported(item))

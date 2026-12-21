@@ -77,7 +77,7 @@ class ComponentsDialogTests(unittest.TestCase):
         from kinetic_cut.component_ui import ComponentsDialog
         with patch('kinetic_cut.feature_packs.installed', side_effect=lambda key: key == 'vocals'):
             dialog = ComponentsDialog(self.w)
-            self.assertEqual(set(dialog.rows), {'vision', 'vocals', 'enhance', 'speech','offline-speech'})
+            self.assertEqual(set(dialog.rows), {'vision', 'vocals', 'graphics', 'speech','offline-speech'})
             for key, (download, uninstall) in dialog.rows.items():
                 self.assertEqual(uninstall.isEnabled(), key == 'vocals')
                 self.assertEqual(download.isEnabled(), key != 'vocals')

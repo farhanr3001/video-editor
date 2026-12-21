@@ -18,9 +18,11 @@ GRAPHICS_CATALOG: dict[str, dict[str, Any]] = {
     "Square": {"kind": "square", "default_duration": 2.0},
     "Rectangle": {"kind": "rectangle", "default_duration": 2.0},
     "Timer / Countdown": {"kind": "timer", "default_duration": 10.0},
+    "Stopwatch": {"kind": "stopwatch", "default_duration": 10.0},
     "Speech Bubble / Quote Card": {"kind": "speech_bubble", "default_duration": 3.0},
     "Progress Bar": {"kind": "progress_bar", "default_duration": 5.0},
     "Callout Badge": {"kind": "callout_badge", "default_duration": 2.5},
+    "Roaming Watermark": {"kind": "watermark", "default_duration": 10.0},
 }
 from .motion_presets import PRESETS
 GRAPHICS_CATALOG.update({name:{'kind':'motion','default_duration':4.0} for name in PRESETS})
@@ -126,15 +128,56 @@ def default_graphic_data(kind: str) -> dict[str, Any]:
         return {'scene':default_scene()}
     """Return a deep copy of default settings for the given graphic type."""
     k = kind.lower()
+    if "watermark" in k:
+        from .watermark import DEFAULTS
+        return copy.deepcopy(DEFAULTS)
     if "circle" in k: return copy.deepcopy(DEFAULT_GRAPHIC_DATA["circle"])
     if "arrow" in k: return copy.deepcopy(DEFAULT_GRAPHIC_DATA["arrow"])
     if "square" in k: return copy.deepcopy(DEFAULT_GRAPHIC_DATA["square"])
     if "rectangle" in k: return copy.deepcopy(DEFAULT_GRAPHIC_DATA["rectangle"])
-    if "timer" in k or "countdown" in k: return copy.deepcopy(DEFAULT_GRAPHIC_DATA["timer"])
+    if "stopwatch" in k: return {"format": "MM:SS"}
+    if "timer" in k or "countdown" in k: return {"format": "MM:SS"}
     if "speech" in k or "quote" in k: return copy.deepcopy(DEFAULT_GRAPHIC_DATA["speech_bubble"])
     if "progress" in k: return copy.deepcopy(DEFAULT_GRAPHIC_DATA["progress_bar"])
     if "badge" in k or "callout" in k: return copy.deepcopy(DEFAULT_GRAPHIC_DATA["callout_badge"])
     return copy.deepcopy(DEFAULT_GRAPHIC_DATA["circle"])
+
+
+class _ClockSettings:
+    def __init__(self, width, height, fps): self.width = width; self.height = height; self.fps = fps
+
+
+class _ClockProject:
+    """What draw_caption reads from a project, on a canvas large enough that a scaled clock is never clipped."""
+    def __init__(self, project, playhead, settings): self.project = project; self.playhead = playhead; self.settings = settings
+    def caption_style(self, caption): return caption.style
+    def __getattr__(self, name): return getattr(self.project, name)
+
+
+def is_clock(item) -> bool:
+    kind = (getattr(item, "graphic_type", "") or "").lower()
+    return "timer" in kind or "stopwatch" in kind
+
+
+def clock_total(item) -> float:
+    """Seconds a Timer counts down from, or a Stopwatch counts up to: the item's length times its speed.
+    Trimming the item changes this; changing its speed does not (the same seconds pass faster)."""
+    return max(0.0, float(item.duration) * float(getattr(item, "speed", 1.0) or 1.0))
+
+
+def clock_text(item, elapsed: float) -> str:
+    """What the clock shows `elapsed` timeline seconds into the item."""
+    data = getattr(item, "graphic_data", {}) or {}
+    total = clock_total(item); counted = min(total, max(0.0, elapsed) * float(getattr(item, "speed", 1.0) or 1.0))
+    down = "stopwatch" not in item.graphic_type.lower()
+    val = max(0.0, total - counted) if down else counted
+    whole = int(math.ceil(val - 1e-6) if down else math.floor(val + 1e-6))
+    fmt = data.get("format", "MM:SS")
+    if fmt == "SS": return str(whole)
+    if fmt == "MM:SS.ms":
+        tenths = int(math.floor(val * 10 + 1e-6))
+        return f"{tenths // 600:02d}:{tenths // 10 % 60:02d}.{tenths % 10}"
+    return f"{whole // 60:02d}:{whole % 60:02d}"
 
 
 def _wrap_text(text: str, metrics: QFontMetricsF, max_width: float) -> list[str]:
@@ -236,6 +279,8 @@ def draw_graphic(
         return QRectF()
     from .keyframes import evaluated
     item=evaluated(item,elapsed)
+    from .watermark import placed
+    item=placed(item,elapsed)
 
     # Fade calculation
     fade = min(1.0, max(0.0, elapsed / item.fade_in)) if getattr(item, "fade_in", 0) > 0 else 1.0
@@ -375,64 +420,24 @@ def draw_graphic(
         painter.drawRoundedRect(local_bounds, cr, cr)
         local_bounds.adjust(-th/2,-th/2,th/2,th/2)
 
-    # 5. Timer / Countdown
-    elif "timer" in kind:
-        mode = data.get("mode", "Countdown")
-        timer_dur = float(data.get("duration", item.duration))
-        if mode == "Countdown":
-            val = max(0.0, timer_dur - elapsed)
-        else:
-            val = max(0.0, elapsed)
-
-        fmt = data.get("format", "MM:SS")
-        if fmt == "SS":
-            text = f"{int(math.ceil(val) if mode == 'Countdown' else math.floor(val))}"
-        elif fmt == "MM:SS.ms":
-            m = int(val) // 60
-            s = int(val) % 60
-            ms = int((val * 10) % 10)
-            text = f"{m:02d}:{s:02d}.{ms}"
-        else:  # MM:SS
-            m = int(math.ceil(val) if mode == 'Countdown' else math.floor(val)) // 60
-            s = int(math.ceil(val) if mode == 'Countdown' else math.floor(val)) % 60
-            text = f"{m:02d}:{s:02d}"
-
-        font = QFont(data.get("font", "Arial"), round(float(data.get("font_size", 72.0))), QFont.Bold)
-        metrics = QFontMetricsF(font)
-        text_w = metrics.horizontalAdvance(text)
-        text_h = metrics.height()
-
-        pad_x = 36.0
-        pad_y = 20.0
-        card_w = text_w + pad_x * 2.0
-        card_h = text_h + pad_y * 2.0
-        cr = float(data.get("corner_radius", 16.0))
-        local_bounds = QRectF(-card_w / 2.0, -card_h / 2.0, card_w, card_h)
-
-        if data.get("bg_enabled", True):
-            bg_col = QColor(data.get("bg_color", "#15181f"))
-            bg_col.setAlpha(round(255 * float(data.get("bg_opacity", 88.0)) / 100.0))
-            b_width = float(data.get("border_width", 2.5))
-            b_col = QColor(data.get("border_color", "#3d8cff"))
-            painter.setPen(QPen(b_col, b_width) if b_width > 0 else Qt.NoPen)
-            painter.setBrush(QBrush(bg_col))
-            painter.drawRoundedRect(local_bounds, cr, cr)
-
-        if data.get("glow_enabled", False):
-            _render_glow_text(
-                painter,
-                text,
-                font,
-                local_bounds,
-                QColor(data.get("color", "#ffffff")),
-                data.get("glow_color", "#55ffff"),
-                float(data.get("glow_radius", 12.0)),
-                float(data.get("glow_opacity", 55.0)),
-            )
-        else:
-            painter.setFont(font)
-            painter.setPen(QPen(QColor(data.get("color", "#ffffff"))))
-            painter.drawText(local_bounds, Qt.AlignCenter, text)
+    # 5. Timer / Countdown and Stopwatch: drawn as a title, so every text setting (stroke, shadow, glow, box) applies
+    elif is_clock(item):
+        from .model import Caption, clock_style
+        from .visuals import draw_caption
+        style = copy.deepcopy(item.title_style or clock_style(data)); style.position_x = style.position_y = .5
+        caption = Caption(item.id, item.start, item.start + item.duration, clock_text(item, elapsed), style, False, True)
+        canvas = QRectF(-project.settings.width * 2., -project.settings.height * 2., project.settings.width * 4., project.settings.height * 4.)
+        view = _ClockProject(project, playhead, _ClockSettings(canvas.width(), canvas.height(), project.settings.fps))
+        style.background_radius *= project.settings.width / canvas.width()      # the radius is a share of the canvas width
+        if style.background_enabled and not style.background_override:
+            # A card with room around the digits, sized for the widest digits so it does not twitch while counting.
+            from .visuals import caption_geometry
+            widest = Caption(item.id, caption.start, caption.end, "".join("0" if c.isdigit() else c for c in caption.text), style, False, True)
+            text_bounds = caption_geometry(view, widest, canvas)[2]
+            style.background_override = True
+            style.background_width = (text_bounds.width() + style.size) / canvas.width()
+            style.background_height = (text_bounds.height() + style.size * .55) / canvas.height()
+        local_bounds = draw_caption(painter, view, caption, canvas)
 
     # 6. Speech Bubble / Quote Card
     elif "speech" in kind or "quote" in kind:
@@ -532,7 +537,12 @@ def draw_graphic(
 
         local_bounds = bg_rect
 
-    # 8. Callout Badge
+    # 8. Roaming Watermark
+    elif "watermark" in kind:
+        from .watermark import paint
+        local_bounds = paint(painter, data)
+
+    # 9. Callout Badge
     elif "badge" in kind or "callout" in kind:
         text = str(data.get("text", "WAIT FOR IT ⚠️"))
         font = QFont(data.get("font", "Impact"), round(float(data.get("font_size", 52.0))))
@@ -591,33 +601,41 @@ def graphic_to_ass_events(project: Any, item: Any) -> list[str]:
     def alpha_hex(opacity: float) -> str:
         return f"&H{max(0, min(255, round(255 * (1.0 - opacity / 100.0)))):02X}&"
 
-    # 1. Timer: emits interval dialogue events updating second-by-second
-    if "timer" in kind:
-        mode = data.get("mode", "Countdown")
-        timer_dur = float(data.get("duration", item.duration))
-        fmt = data.get("format", "MM:SS")
-        font = data.get("font", "Arial")
-        size = round(float(data.get("font_size", 72.0)))
-        font_col = _ass_color(data.get("color", "#ffffff"))
-        bg_enabled = data.get("bg_enabled", True)
-        bg_col = _ass_color(data.get("bg_color", "#15181f"))
-        bg_alpha = alpha_hex(float(data.get("bg_opacity", 88.0)))
-        bord_col = _ass_color(data.get("border_color", "#3d8cff"))
-        bord_w = round(float(data.get("border_width", 2.5)))
+    if "watermark" in kind:
+        from .watermark import visible_spots
+        shown = visible_spots(item)
+        for n, (begin, spot) in enumerate(shown):
+            finish = shown[n + 1][0] if n + 1 < len(shown) else end_time
+            px = center_x + (spot["x"] - item.transform.x) * w
+            py = center_y + (spot["y"] - item.transform.y) * h
+            alpha = f"\\alpha{alpha_hex(getattr(item, 'opacity', 100.0))}"
+            shadow = 1 if data.get("shadow_enabled", True) else 0
+            tags = (f"\\an5\\pos({px:.1f},{py:.1f})\\fn{data.get('font', 'Segoe UI')}\\fs{round(float(data.get('font_size', 36.0)))}"
+                    f"\\b1\\bord0\\shad{shadow}\\1c{_ass_color(data.get('color', '#ffffff'))}{alpha}")
+            text = str(data.get("text", "")).replace("{", "(").replace("}", ")").replace("\n", " ")
+            events.append(f"Dialogue: 1,{_ass_time(begin)},{_ass_time(finish)},Default,,0,0,0,,{{{tags}}}{text}")
 
-        step = 1.0
+    # 1. Timer / Stopwatch: emits dialogue events, one per displayed value
+    if is_clock(item):
+        from .model import clock_style
+        look = item.title_style or clock_style(data)
+        fmt = data.get("format", "MM:SS")
+        font = look.font
+        size = round(float(look.size))
+        font_col = _ass_color(look.color)
+        bg_enabled = look.background_enabled
+        bg_col = _ass_color(look.background_color)
+        bg_alpha = alpha_hex(float(look.background_opacity))
+        bord_col = _ass_color(look.outline)
+        bord_w = round(float(look.outline_width))
+        data = {**data, "glow_enabled": look.glow_enabled, "glow_color": look.glow_color, "glow_radius": look.glow_radius, "glow_opacity": look.glow_opacity}
+
+        step = (.1 if fmt == "MM:SS.ms" else 1.0) / max(.01, float(item.speed or 1.0))
         cur_t = 0.0
         while cur_t < item.duration:
             seg_start = start_time + cur_t
             seg_end = min(end_time, start_time + cur_t + step)
-            val = max(0.0, timer_dur - cur_t) if mode == "Countdown" else cur_t
-
-            if fmt == "SS":
-                text = f"{int(math.ceil(val) if mode == 'Countdown' else math.floor(val))}"
-            else:
-                m = int(math.ceil(val) if mode == 'Countdown' else math.floor(val)) // 60
-                s = int(math.ceil(val) if mode == 'Countdown' else math.floor(val)) % 60
-                text = f"{m:02d}:{s:02d}"
+            text = clock_text(item, cur_t + step * .01)
 
             if data.get("glow_enabled", False):
                 glow_col = _ass_color(data.get("glow_color", "#55ffff"))

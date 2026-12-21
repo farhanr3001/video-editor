@@ -2,7 +2,7 @@
 
 vocal_worker.py MODELS OUTPUT PACKAGES LIST
 LIST names one source wave per line. Every source is separated in one process, so the model loads once. The vocals are
-written one after another into OUTPUT. The AI Enhance runtime supplies the graphics
+written one after another into OUTPUT. The NVIDIA graphics engine supplies the graphics
 card engine; PACKAGES is where the separation package itself lives. It never runs the
 model on the processor.
 """

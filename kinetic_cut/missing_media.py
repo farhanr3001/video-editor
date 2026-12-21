@@ -4,6 +4,7 @@ Presence is published by the UI's background monitor. Painting and playback only
 read this map: they never stat a disk/network file on each frame.
 """
 import copy
+import functools
 import os
 import weakref
 from pathlib import Path
@@ -13,8 +14,14 @@ from .model import MediaItem, Project
 _missing = {}
 _nested_status = {}
 
+@functools.lru_cache(maxsize=8192)
+def _key(path):return os.path.normcase(os.path.abspath(path))
+
+_name=functools.lru_cache(maxsize=8192)(os.path.basename)
+
 def path_key(path):
-    return os.path.normcase(os.path.abspath(path)) if path else ''
+    # Asked once per clip on every timeline redraw: keep the answer.
+    return _key(path) if path else ''
 
 def scan(paths):
     result = {}
@@ -54,7 +61,7 @@ def unavailable(media, item=None):
     return bool(item and item.source_mismatch) or is_missing(media)
 
 def label(media, item=None):
-    name = (item.source_requirement.get('name') if item and item.source_mismatch else '') or (Path(media.path).name if media and media.path else media.name if media else 'Media')
+    name = (item.source_requirement.get('name') if item and item.source_mismatch else '') or (_name(media.path) if media and media.path else media.name if media else 'Media')
     return name + (' mismatch' if item and item.source_mismatch else ' is missing')
 
 def source_paths(project):

@@ -84,5 +84,43 @@ class QtThreadLockTest(unittest.TestCase):
         self.assertEqual(direct, [])
 
 
+# Closed dialogs wait for Python's garbage collector; listing the widgets must not start it.
+LISTING = r'''
+import gc, os
+os.environ['QT_QPA_PLATFORM'] = 'offscreen'
+from PySide6.QtWidgets import QApplication, QComboBox, QVBoxLayout, QWidget
+from kinetic_cut.qt_threads import app_widgets
+app = QApplication([]); app_widgets()
+for turn in range(40):
+    gc.set_threshold(10**6)
+    for _ in range(20):
+        dialog = QWidget(); dialog.me = dialog; layout = QVBoxLayout(dialog)
+        for _ in range(5):
+            combo = QComboBox(); combo.view(); layout.addWidget(combo)
+    del dialog, layout, combo
+    # Due after a few more objects: that is inside the listing, which creates hundreds.
+    gc.set_threshold(gc.get_count()[0] + 60)
+    app_widgets()
+    assert gc.isenabled()
+    gc.collect()
+gc.disable(); app_widgets(); assert not gc.isenabled()
+print('SAFE', flush=True)
+'''
+
+
+class WidgetListingTests(unittest.TestCase):
+    """Theme switch crash of 19 December 2026: a closed dialog was deleted while Qt's widgets were being listed."""
+
+    def test_listing_widgets_survives_closed_dialogs_waiting_for_collection(self):
+        result = subprocess.run([sys.executable, '-c', LISTING], cwd=ROOT, capture_output=True, text=True, timeout=120)
+        self.assertEqual((result.returncode, result.stdout.strip()), (0, 'SAFE'), result.stderr[-2000:])
+
+    def test_the_app_lists_widgets_only_through_the_safe_helper(self):
+        direct = [path.name for path in (ROOT / 'kinetic_cut').glob('*.py')
+                  if path.name != 'qt_threads.py' and not path.name.endswith('_diagnostics.py')
+                  and re.search(r'\.(allWidgets|topLevelWidgets)\(', path.read_text(encoding='utf-8'))]
+        self.assertEqual(direct, [], 'use qt_threads.app_widgets()')
+
+
 if __name__ == '__main__':
     unittest.main()

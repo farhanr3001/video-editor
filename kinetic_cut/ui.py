@@ -67,7 +67,9 @@ class Worker(QRunnable):
     def run(self):
         label=getattr(self.function,'__qualname__',getattr(self.function,'__name__','task'))
         tracked = not getattr(self,'maintenance',False)
-        if tracked:record_action('job.start',function=label)
+        # Routine folder scans would push the user's own actions out of the short log; their failures still show.
+        logged=tracked and not getattr(self,'routine',False)
+        if logged:record_action('job.start',function=label)
         try:
             if tracked:self.signals.started.emit(time.monotonic())
             value=self.function(*self.args, **self.kwargs)
@@ -87,7 +89,7 @@ class Worker(QRunnable):
         finally:
             if tracked:
                 self.signals.task_finished_at = time.monotonic()
-                record_action('job.finished',function=label)
+                if logged:record_action('job.finished',function=label)
             try:self.signals.finished.emit()
             except RuntimeError:pass
 
@@ -232,9 +234,10 @@ class MainWindow(QMainWindow):
         super().__init__(); self.settings=load_settings(); self.project=Project(); self.thread_pool=QThreadPool.globalInstance(); self.current_media_id=""; self.current_play_item:TimelineItem|None=None; self.loading=False; self.shortcut_actions={}; self.proxies={}; self._workers=set(); self._history=[]; self._history_index=-1; self._restoring=False
         from .background_persistence import register as register_persistence
         register_persistence(self)
-        from .cache_manager import clear_on_exit, prune_idle_playback
+        from .cache_manager import clear_on_exit, prune_compounds, prune_idle_playback, remove_retired
         prune_idle_playback()  # before any project can pick up a playback copy
-        self.shutdownFinished.connect(lambda *_: clear_on_exit(self.settings, power=self.media_panel.power.data))
+        prune_compounds(); remove_retired()
+        self.shutdownFinished.connect(lambda *_: clear_on_exit(self.settings, power=self.media_panel.power.data, compounds=self.compounds.superseded()))
         self.setWindowTitle("Kinetic Cut"); self.resize(1480,900); self.setMinimumSize(1100,700); self.setAcceptDrops(True)
         from .icons import resource_path
         self.setWindowIcon(QIcon(str(resource_path("assets","kinetic-cut.svg"))))
@@ -354,7 +357,7 @@ class MainWindow(QMainWindow):
         # The conventional editing shortcuts are registered as actions; transport keys need no modifiers.
         for logical,key,callback in (("play_pause","Space",self.toggle_play),("shuttle_back","J",lambda:self.shuttle(-1)),("shuttle_stop","K",self.stop),("shuttle_forward","L",lambda:self.shuttle(1)),("mark_in","I",self.mark_in),("mark_out","O",self.mark_out)):
             action=QAction(self); action.setShortcut(QKeySequence(self.settings["shortcuts"].get(logical,key))); action.setShortcutContext(Qt.ApplicationShortcut); action.triggered.connect(callback); self.addAction(action); self.shortcut_actions[logical]=action
-        for logical,key,callback in (("selection_mode","A",lambda:self.set_timeline_tool("select")),("blade_mode","B",lambda:self.set_timeline_tool("blade")),("crop_selected","C",lambda:self.frame_source(self.timeline.selected_id)),("snapping","N",self.toggle_snapping)):
+        for logical,key,callback in (("selection_mode","A",lambda:self.set_timeline_tool("select")),("blade_mode","B",lambda:self.set_timeline_tool("blade")),("gap_mode","Shift+G",lambda:self.set_timeline_tool("gaps")),("crop_selected","C",lambda:self.frame_source(self.timeline.selected_id)),("snapping","N",self.toggle_snapping)):
             action=QAction(self); action.setShortcut(QKeySequence(self.settings["shortcuts"].get(logical,key))); action.setShortcutContext(Qt.ApplicationShortcut); action.triggered.connect(callback); self.addAction(action); self.shortcut_actions[logical]=action
 
     def apply_shortcuts(self):
@@ -388,8 +391,6 @@ class MainWindow(QMainWindow):
         if not self._restoring:
             self._history=[copy.deepcopy(project)]; self._history_index=0
             self._clips_before_edit=((project.created_at,project.active_timeline_id),{i.id for i in project.timeline})
-        from .enhance_storage import observe as observe_enhancement_cache
-        observe_enhancement_cache(self)
         self.request_timeline_previews()
         if hasattr(self,'compounds'):self.compounds.switched()
         if hasattr(self,'delivery') and not getattr(self,'_switching_timeline',False) and not (hasattr(self,'compounds') and self.compounds.navigating):self.delivery.activate_project(project)
@@ -506,8 +507,6 @@ class MainWindow(QMainWindow):
         self._history=self._history[:self._history_index+1]; self._history.append(snapshot)
         if len(self._history)>100:self._history.pop(0)
         self._history_index=len(self._history)-1
-        from .enhance_storage import observe as observe_enhancement_cache
-        observe_enhancement_cache(self)
         if hasattr(self,"autosave_debounce_timer"):self.autosave_debounce_timer.start()
     def text_edited(self):
         self.project.touch(); self.preview.update(); self.timeline.viewport().update()
@@ -558,7 +557,7 @@ class MainWindow(QMainWindow):
         self._restore_history(self._history_index+1)
 
     def start_worker(self,worker:Worker,*,shutdown=False):
-        if not getattr(worker,'maintenance',False):record_action('job.queued',function=getattr(worker.function,'__qualname__','task'))
+        if not getattr(worker,'maintenance',False) and not getattr(worker,'routine',False):record_action('job.queued',function=getattr(worker.function,'__qualname__','task'))
         if getattr(self, '_closing', False) and not (shutdown and getattr(worker,'maintenance',False)):
             worker.cancel()
             worker.signals.deleteLater()
@@ -595,7 +594,8 @@ class MainWindow(QMainWindow):
         """Run a startup prompt only after the workspace is visible and the splash screen has closed (never over the splash)."""
         timer=QTimer(self); timer.setInterval(250)
         def ready():
-            splash=any(w.isVisible() and type(w).__name__=='StartupSplash' for w in QApplication.topLevelWidgets())
+            from .qt_threads import app_widgets
+            splash=any(w.isVisible() and type(w).__name__=='StartupSplash' for w in app_widgets(top_level=True))
             return self.isVisible() and not self.isMinimized() and not splash
         def poll():
             if not ready(): return
@@ -1041,7 +1041,8 @@ class MainWindow(QMainWindow):
     def open_media_downloader(self, initial_url: str = ""):
         from .downloader_dialog import MediaDownloaderDialog
         dialog = MediaDownloaderDialog(self, initial_url=initial_url)
-        dialog.mediaDownloaded.connect(lambda path: self.add_media_paths([path]))
+        # A download belongs to this project's media pool only, even while a Power Bin folder is open.
+        dialog.mediaDownloaded.connect(lambda path: self.add_media_paths([path], pool_only=True))
         dialog.exec()
         dialog.deleteLater()
 
@@ -1070,14 +1071,14 @@ class MainWindow(QMainWindow):
         path = res.get("path")
         imported_media_id = None
         if probe_item and self.project is destination:
-            self.media_added([probe_item])
+            self.media_added([probe_item], pool_only=True)
             imported_media_id = probe_item.id
         res["media_id"] = imported_media_id
         res["imported"] = bool(imported_media_id)
         return res
 
     @edit_only
-    def add_media_paths(self,paths:list[str]):
+    def add_media_paths(self,paths:list[str],pool_only=False):
         valid=[p for p in paths if Path(p).is_file()]
         if not valid:return
         self.statusBar().showMessage(f"Indexing {len(valid)} media file(s)…")
@@ -1089,14 +1090,14 @@ class MainWindow(QMainWindow):
                 items.append(probe(path,settings.get('ffprobe','ffprobe'),settings.get('ffmpeg','ffmpeg'),timeout=30,defer_thumbnail=True))
             return items
         def ready(items):
-            if not cancel.is_set() and self.project is destination and not getattr(self,'_closing',False):self.media_added(items)
+            if not cancel.is_set() and self.project is destination and not getattr(self,'_closing',False):self.media_added(items,pool_only)
         worker=Worker(work); worker.cancel_callback=cancel.set
         worker.signals.result.connect(ready)
         worker.signals.error.connect(lambda detail:None if cancel.is_set() or getattr(self,'_closing',False) else QMessageBox.warning(self,'Media import',detail[-1800:]))
         self.start_worker(worker)
 
-    def media_added(self,items):
-        self.media_panel.on_import(items)
+    def media_added(self,items,pool_only=False):
+        if not pool_only:self.media_panel.on_import(items)       # an import made inside an open Power Bin folder also joins that folder
         for item in items:self.project.add_media(item)
         self.refresh_media(); self.statusBar().showMessage(f"Added {len(items)} item(s)",3000)
         if items:self.current_media_id=items[0].id
@@ -1233,6 +1234,13 @@ class MainWindow(QMainWindow):
         track=track if track in self.project.video_tracks else self.timeline.selected_track if self.timeline.selected_track in self.project.video_tracks else self.project.video_tracks[-1]
         if self.project.track_states.get(track,{}).get("locked"):self.statusBar().showMessage("Unlock the destination track before adding a graphic.",4000); return None
         item=TimelineItem(uid(),"",track,start,dur,group_id=uid(),role="graphic",graphic_type=name,graphic_data=graphic_data)
+        from . import watermark
+        if name==watermark.NAME:
+            # One clip marks the whole video, on a lane of its own.
+            saved=watermark.look(self.settings); item.opacity=float(saved.pop('opacity',watermark.OPACITY))
+            graphic_data.update({k:v for k,v in saved.items() if k not in (properties or {})})
+            if duration is None:watermark.cover(self.project,item); start=self.project.playhead
+            item.track=watermark.free_track(self.project,item.start,item.start+item.duration,track) or self.project.add_track('video')
         if name.lower() in ('motion','motion composition'):item.transform.y=.5
         self.project.timeline.append(item); self.timeline.select_ids({item.id},item.id); self.model_changed(); self.select_item(item.id); self.seek(start)
         return item
@@ -1728,6 +1736,11 @@ class MainWindow(QMainWindow):
 
     def viewer_transform_changed(self,item_id:str):
         item=self.project.item_by_id(item_id)
+        if item and self.preview.drag_mode.startswith('zoom_'):
+            from . import zoom_handles
+            state=getattr(self.preview,'drag_zoom',None)
+            if state:zoom_handles.share(self.inspector,state['effect'])
+            self.inspector.refresh_effect(); self.project.touch(); self.timeline.viewport().update(); return
         if item:
             if item.role=='title' and self.preview.drag_mode=='rotate':
                 for other in self.inspector.targets(False):
@@ -1737,7 +1750,8 @@ class MainWindow(QMainWindow):
                 for other in self.inspector.targets(False):
                     for attr in attributes:setattr(other.title_style,attr,getattr(item.title_style,attr))
             else:
-                attributes={'move':('x','y'),'graphic_move':('x','y'),'rotate':('rotation',),'anchor':('anchor_x','anchor_y'),'scale':('scale','scale_y'),'scale_x':('scale',),'scale_y':('scale_y',)}.get(self.preview.drag_mode,())
+                from .watermark import is_watermark
+                attributes=() if is_watermark(item) and self.preview.drag_mode=='move' else {'move':('x','y'),'graphic_move':('x','y'),'rotate':('rotation',),'anchor':('anchor_x','anchor_y'),'scale':('scale','scale_y'),'scale_x':('scale',),'scale_y':('scale_y',)}.get(self.preview.drag_mode,())
                 for other in self.inspector.targets(False):
                     for attr in attributes:setattr(other.transform,attr,getattr(item.transform,attr))
         self.inspector.select(item_id); self.project.touch(); self.timeline.viewport().update()
@@ -1812,8 +1826,10 @@ class MainWindow(QMainWindow):
 
     @edit_only
     def set_timeline_tool(self,tool:str):
-        if tool not in {"select","blade"}:tool="select"
-        self.timeline.set_tool(tool); buttons={"select":self.select_tool,"blade":self.blade_tool}; buttons[tool].setChecked(True); self.statusBar().showMessage({"select":"Selection Mode · A","blade":"Cut/Split · B"}[tool],1800)
+        if tool not in {"select","blade","gaps"}:tool="select"
+        self.timeline.set_tool(tool); buttons={"select":self.select_tool,"blade":self.blade_tool,"gaps":self.gaps_tool}; buttons[tool].setChecked(True)
+        if tool=="gaps":self.timeline.gap_tool.describe()
+        else:self.statusBar().showMessage({"select":"Selection Mode · A","blade":"Cut/Split · B"}[tool],1800)
     @edit_only
     def toggle_snapping(self):
         self.timeline.setProperty("snapping",not bool(self.timeline.property("snapping"))); self.statusBar().showMessage(f"Snapping {'on' if self.timeline.property('snapping') else 'off'} · N",1800)
@@ -1887,6 +1903,7 @@ class MainWindow(QMainWindow):
             if media:
                 self.media_panel.folder='project'; self.media_panel.missing_media.choose_file(media)
             return
+        if command=='delete_selected_gaps':self.delete_selected_gaps(); return
         if command=='compound_retry':self.compounds.retry(); return
         if command=='compound_create':self.compounds.new(); return
         if command=='compound_decompose':self.compounds.decompose(payload); return
@@ -1943,9 +1960,6 @@ class MainWindow(QMainWindow):
         if name=='Attach Image':
             from .attached_image_ui import apply
             apply(self);return
-        if name=='AI Enhance':
-            from .enhance_ui import apply
-            apply(self);return
         if name in TITLES:self.add_title_object(name); return
         if name in GRAPHICS:self.add_graphic_object(name); return
         if name=='Object Tracking':
@@ -1954,6 +1968,10 @@ class MainWindow(QMainWindow):
                 self.statusBar().showMessage('Select an unlocked video or image clip to track.',5000); return
             from .tracking_ui import begin
             begin(self); return
+        from .face_filters import NAMES as FACE_NAMES
+        if name in FACE_NAMES:
+            from .face_ui import add as add_face_filter
+            add_face_filter(self,name); return
         from .vision_effects import NAMES as VISION_NAMES
         if name in VISION_NAMES:
             item=self.project.item_by_id(self.timeline.selected_id)
@@ -2071,6 +2089,7 @@ class MainWindow(QMainWindow):
     def delete_selected(self,ripple=False):
         record_action('edit.delete',ripple=ripple,position=self.project.playhead,selected=self.timeline.selected_id)
         timeline=self.timeline
+        if timeline.gap_tool.active and timeline.gap_tool.chosen():self.delete_selected_gaps(); return
         if getattr(timeline, "selected_transition_id", ""):
             tid=timeline.selected_transition_id
             timeline.selected_transition_id=""
@@ -2097,9 +2116,17 @@ class MainWindow(QMainWindow):
         run_action(self)
 
     @edit_only
-    def delete_gaps(self):
+    def delete_selected_gaps(self):
+        """Close only the gaps chosen with the Delete Gaps timeline tool."""
+        chosen=self.timeline.gap_tool.chosen()
+        if chosen:self._close_gaps(chosen)
+
+    @edit_only
+    def delete_gaps(self):self._close_gaps()
+
+    def _close_gaps(self,chosen=None):
         from .timeline_actions import delete_gaps
-        try:removed,gaps=delete_gaps(self.project)
+        try:removed,gaps=delete_gaps(self.project,chosen)
         except ValueError as error:QMessageBox.information(self,"Delete gaps",str(error)); return
         if gaps:
             self.timeline.select_ids(set()); self.model_changed(); self.seek(self.project.playhead)
@@ -2420,7 +2447,8 @@ class MainWindow(QMainWindow):
 
     def model_changed(self):
         record_action('edit.change',throttle=.15,position=self.project.playhead,selected=self.timeline.selected_id)
-        self.project.touch(); self.preview.update()
+        from .watermark import sync as sync_watermarks
+        self.project.touch(); sync_watermarks(self.project); self.preview.update()
         if getattr(self,'_property_scrubbing',False):self.timeline._range(); self.timeline.viewport().update(); return
         self.project.ensure_track_model(); self.follow_captions(); self.request_missing_waveforms(); self.timeline.set_project(self.project)
         if self.caption_panel.isVisible():self.caption_panel.refresh()
@@ -2443,8 +2471,6 @@ class MainWindow(QMainWindow):
             from .qt_native import active as active_native_players
             if self._workers or active_dialog_threads() or active_native_players():event.ignore(); return
             if hasattr(self,'transport'):self.transport.finish_gpu_shutdown()
-            from .enhance_storage import finish_work as finish_enhancement_work
-            if finish_enhancement_work(self):event.ignore();return
             self._shutdown_wait_timer.stop()
             try:
                 from .recovery_store import finish_legacy
@@ -2454,8 +2480,6 @@ class MainWindow(QMainWindow):
             event.accept(); return
         if not confirm_close(self):
             event.ignore(); return
-        from .enhance_storage import finish as finish_enhancement_cache
-        finish_enhancement_cache(self)
         self._closing=True
         self.setEnabled(False)
         self.autosave_timer.stop(); self.autosave_debounce_timer.stop()
@@ -2469,7 +2493,6 @@ class MainWindow(QMainWindow):
         if hasattr(self,'assistant_connection'):self.assistant_connection.stop()
         self.delivery.clock.stop()
         if getattr(self,'_vision_cancel',None):self._vision_cancel.set()
-        if getattr(self,'_enhance_cancel',None):self._enhance_cancel.set()
         if getattr(self,'_tracking_cancel',None):self._tracking_cancel.set()
         if getattr(self.delivery,'render_cancel',None):self.delivery.render_cancel.set()
         if getattr(self,"_vocal_cancel",None):self._vocal_cancel.set()
@@ -2499,9 +2522,6 @@ class MainWindow(QMainWindow):
             self.statusBar().showMessage('Closing · waiting for background tasks to finish…')
             self._shutdown_wait_timer.start(); event.ignore()
         else:
-            from .enhance_storage import finish_work as finish_enhancement_work
-            if finish_enhancement_work(self):
-                self._shutdown_wait_timer.start();event.ignore();return
             try:
                 from .recovery_store import finish_legacy
                 finish_legacy()

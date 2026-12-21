@@ -1,7 +1,27 @@
 """One horizontal placement transaction for a mixed media/subtitle selection."""
+import bisect
 import copy
 from PySide6.QtCore import Qt
 from .model import uid
+
+
+def nearest(edges,points,delta):
+    """The closest (distance, moving edge, snap point), or None. Ties: lowest edge, then point.
+
+    Same answer as comparing every moving edge with every point, but each edge only looks
+    at its two neighbours in the sorted points. Comparing all pairs took a third of a
+    second per mouse step with 120 clips selected on a 1,500-clip timeline.
+    """
+    ordered=sorted(set(points))
+    if not ordered:return None
+    best=None;count=len(ordered)
+    for edge in edges:
+        place=bisect.bisect_left(ordered,edge+delta)
+        for index in (place-1,place,place+1):
+            if 0<=index<count:
+                found=(abs(edge+delta-ordered[index]),edge,ordered[index])
+                if best is None or found<best:best=found
+    return best
 
 
 def snap_move(view,delta,edges,item_ids=(),caption_ids=(),destination_tracks=None):
@@ -16,13 +36,14 @@ def snap_move(view,delta,edges,item_ids=(),caption_ids=(),destination_tracks=Non
     points=[0.,view.project.playhead]
     points += [e for i in view.project.timeline if i.id not in item_ids for e in (i.start,i.start+i.duration)]
     points += [e for c in view.project.captions if c.id not in caption_ids for e in (c.start,c.end)]
-    near=min(((abs(edge+delta-point),edge,point) for edge in edges for point in preferred),default=None)
+    item_ids=item_ids if isinstance(item_ids,(set,frozenset,dict)) else set(item_ids);edges=list(edges)
+    near=nearest(edges,preferred,delta)
     held=getattr(view,'_move_snap',None)
     if held and held[1] in points and abs(held[0]+delta-held[1])*view.pixels_per_second<=18:
         if held[1] in preferred or not near or near[0]*view.pixels_per_second>10:
             view.snap_guide=held[1]; return held[1]-held[0]
     view._move_snap=None
-    distance,edge,point=near if near and near[0]*view.pixels_per_second<=10 else min((abs(edge+delta-point),edge,point) for edge in edges for point in points)
+    distance,edge,point=near if near and near[0]*view.pixels_per_second<=10 else nearest(edges,points,delta)
     if distance*view.pixels_per_second<=10:
         view._move_snap=(edge,point); view.snap_guide=point; return point-edge
     return delta

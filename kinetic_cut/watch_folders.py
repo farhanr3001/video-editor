@@ -144,6 +144,7 @@ class WatchFolders(QObject):
         settings = self.panel.window.settings
         worker = Worker(index_folders, dict(self.folders), settings.get('ffprobe', 'ffprobe'),
                         settings.get('ffmpeg', 'ffmpeg'), self.cancel)
+        worker.routine = True
         worker.maintenance = all(entry.loaded == entry.signature
                                  for folder in self.folders.values()
                                  for entry in folder.entries.values())

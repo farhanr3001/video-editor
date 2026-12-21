@@ -19,11 +19,11 @@ info=json.loads((ROOT/'build/vision-component-check/report.json').read_text()); 
 p.timeline=[item]; p.captions=[]; p.settings.width=360; p.settings.height=640; p.settings.fps=30
 for media in p.media:media.thumbnail=''
 media=p.media_by_id(item.media_id); image=PreviewCanvas._source_crop(extract_frame(media.path,.5),item.crop); image.save(str(OUT/'source.png'))
-names=['Remove Person Background','Party Hat','Face Mask','Big Eyes']
+names=['Remove Person Background']
 for name in names:
     item.effects=[dict(name=name,enabled=True,analysis=info)]; result=apply(image,item,media,.5); result.save(str(OUT/(name+'.png')))
     if name=='Remove Person Background':assert result.pixelColor(0,0).alpha()<128
-item.effects=[dict(name=n,enabled=True,analysis=info) for n in ['Remove Person Background','Party Hat','Big Eyes']]
+item.effects=[dict(name=n,enabled=True,analysis=info) for n in ['Remove Person Background']]
 result=apply(image,item,media,.5); result.save(str(OUT/'combined.png'))
 export(p,str(OUT/'combined.mp4'),next(iter(PRESETS.values())),False,'CPU',progress=lambda v,t:print(t,flush=True))
 w=MainWindow(); w.resize(1680,1000); w.show(); w.set_project(p); w.seek(.5)

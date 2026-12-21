@@ -307,6 +307,22 @@ class WorkspaceToolbarActionTests(unittest.TestCase):
             self.assertFalse(res["imported"])
         win.close()
 
+    def test_a_download_joins_the_media_pool_only_never_the_open_power_bin_folder(self):
+        from kinetic_cut.model import MediaItem
+        import inspect
+        win = MainWindow(); win.autosave_timer.stop(); panel = win.media_panel
+        try:
+            panel.folder = "Master"; self.assertFalse(panel.is_watch())          # the owner has a Power Bin folder open
+            with patch.object(panel.power, "add") as add, patch.object(win, "refresh_media"), patch.object(win, "commit_history"):
+                win.media_added([MediaItem("d1", "C:/none/download.mp3", "audio", "download", 3.)], pool_only=True)
+                add.assert_not_called(); self.assertIsNotNone(win.project.media_by_id("d1"))
+                win.media_added([MediaItem("d2", "C:/none/import.mp3", "audio", "import", 3.)])          # an ordinary import made there still joins the folder
+                add.assert_called_once(); self.assertEqual(add.call_args[0][1], "Master")
+            self.assertIn("pool_only=True", inspect.getsource(MainWindow.open_media_downloader))
+            self.assertIn("pool_only=True", inspect.getsource(MainWindow.download_media))
+        finally:
+            win.project.media.clear(); win.close()
+
 
 if __name__ == "__main__":
     unittest.main()

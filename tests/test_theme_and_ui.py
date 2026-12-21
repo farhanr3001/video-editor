@@ -37,6 +37,34 @@ class ThemeAndUITests(unittest.TestCase):
             self.assertIn("QLabel#powerBinsTitle", css)
             self.assertIn("QTreeWidget#poolFolderTree", css)
 
+    def test_theme_switch_drops_the_old_stylesheet_first_without_painting(self):
+        """Replacing a sheet directly is three times slower; the gap must stay invisible."""
+        from unittest.mock import patch
+        from PySide6.QtCore import QObject
+        from PySide6.QtWidgets import QLabel, QVBoxLayout, QWidget
+        from kinetic_cut.theme_widgets import apply_application_theme
+        window = QWidget(); layout = QVBoxLayout(window); layout.addWidget(QLabel("Text")); window.show()
+        apply_application_theme("default"); app.processEvents()
+        calls = []; unstyled = []; real = QApplication.setStyleSheet
+
+        class Paints(QObject):
+            def eventFilter(self, watched, event):
+                if event.type() == QEvent.Paint and not app.styleSheet(): unstyled.append(watched)
+                return False
+
+        paints = Paints(); app.installEventFilter(paints)
+        try:
+            with patch.object(QApplication, "setStyleSheet", lambda self, sheet: (calls.append(sheet), real(self, sheet))):
+                for theme_id in ("ableton_gray", "final_cut_obsidian", "default"):
+                    calls.clear(); apply_application_theme(theme_id); app.processEvents()
+                    self.assertEqual(calls, ["", get_theme_stylesheet(theme_id)])
+                    self.assertEqual(app.styleSheet(), get_theme_stylesheet(theme_id))
+                    calls.clear(); apply_application_theme(theme_id)
+                    self.assertEqual(calls, [], "The current theme must not be applied again")
+        finally:
+            app.removeEventFilter(paints)
+        self.assertEqual(unstyled, [])
+
     def test_all_25_transition_icons_exist_and_render(self):
         """Every single transition in TRANSITION_NAMES must have a valid non-null icon."""
         self.assertEqual(len(TRANSITION_ICONS), len(TRANSITION_NAMES))

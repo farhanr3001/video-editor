@@ -24,7 +24,6 @@ from .theme_widgets import set_ui_style
 
 CATEGORIES = (
     ('update-downloads','Paused or completed update downloads','updates',{'.zip','.exe','.partial','.json'}),
-    ('ai-enhance', 'AI enhanced video frames', 'ai-enhance', {'.png','.json','.mkv','.log'}),
     ('transcripts', 'Source transcript indexes', 'transcripts', {'.json'}),
     ('edit-reviews', 'Edit review frames and reports', 'edit-reviews', {'.png', '.json'}),
     ('motion-renders', 'Rendered motion graphics', 'motion-renders', {'.mkv'}),
@@ -125,9 +124,9 @@ class _ScanJob(QRunnable):
             for category, *_ in CATEGORIES:
                 result = scan(self.root, (category,))[category]
                 self.signals.step.emit(self.generation, ('cache', category, result))
-            from .recovery_store import entries
-            copies=[row for row in entries() if not row['active']]
-            self.signals.step.emit(self.generation,('recovery','recovery',(len(copies),sum(row['size'] for row in copies))))
+            from .recovery_store import inactive
+            copies=inactive()
+            self.signals.step.emit(self.generation,('recovery','recovery',(len(copies),sum(size for _,size in copies))))
             for key, path in self.tools.items():
                 self.signals.step.emit(self.generation, ('tool', key, tree_size(path)))
         except Exception:
@@ -135,6 +134,43 @@ class _ScanJob(QRunnable):
         finally:
             try:
                 self.signals.finished.emit(self.generation)
+            except RuntimeError:
+                pass
+
+
+class _ClearSignals(QObject):
+    step = Signal(str)
+    finished = Signal(object)
+
+
+class _ClearJob(QRunnable):
+    """Delete the chosen items off the UI thread: it can be gigabytes and thousands of files."""
+    def __init__(self, selected, components, recovery):
+        super().__init__(); self.selected = selected; self.components = components; self.recovery = recovery
+        self.signals = _ClearSignals(); self.setAutoDelete(True)
+
+    def run(self):
+        result = dict(count=0, released=0, kept=0, components=False, error='')
+        try:
+            # Quick caches first; the large optional tools last.
+            if self.selected:
+                self.signals.step.emit('Clearing caches…')
+                result['count'], result['released'] = clear(self.selected)
+                result['kept'] = sum(count for count, _ in scan(CACHE_DIR, self.selected).values())
+            if self.recovery:
+                from .recovery_store import clear_inactive
+                count, size = clear_inactive(lambda n, total: self.signals.step.emit(f'Deleting recovery copies… {n} of {total}'))
+                result['count'] += count; result['released'] += size
+            from .feature_packs import remove
+            for key in self.components:
+                self.signals.step.emit('Removing optional tools…')
+                result['components'] = True; remove(key)
+        except Exception as error:
+            logging.exception('Clearing selected items failed')
+            result['error'] = str(error) or type(error).__name__
+        finally:
+            try:
+                self.signals.finished.emit(result)
             except RuntimeError:
                 pass
 
@@ -216,6 +252,16 @@ def clear_waveforms_on_exit(root=None, *, keep=()):
 
 PLAYBACK_IDLE_SECONDS = 24 * 3600
 CLEAR_PLAYBACK_ON_EXIT = 'clear_playback_cache_on_exit'
+# Optional tools other features depend on: listed with their size, never offered for clearing.
+NEEDED = ('graphics',)
+
+
+def kept(key, root):
+    """A working engine stays; a broken or half-downloaded one may still be cleared."""
+    if key not in NEEDED:
+        return False
+    from .graphics_engine import ready
+    return ready(root)
 
 
 def prune_idle_playback(root=None, max_idle=PLAYBACK_IDLE_SECONDS, now=None):
@@ -258,10 +304,50 @@ def prune_idle_playback(root=None, max_idle=PLAYBACK_IDLE_SECONDS, now=None):
     return (count, size)
 
 
-def clear_on_exit(settings=None, root=None, *, power=None):
+COMPOUND_IDLE_SECONDS = 3 * 24 * 3600
+
+
+def prune_compounds(superseded=None, root=None, max_idle=COMPOUND_IDLE_SECONDS, now=None):
+    """Drop the named compound previews or, without a list, those unused for days. They rebuild on demand."""
+    import time
+    root = Path(root) if root is not None else CACHE_DIR
+    now = time.time() if now is None else now
+    count = size = 0
+    try:
+        for path in _files(root, 'compounds'):
+            try:
+                info = path.stat()
+                old = now - info.st_mtime >= max_idle if superseded is None else path.name in superseded
+                if not old or not path.resolve().is_relative_to(root.resolve()):
+                    continue
+                path.unlink(); count += 1; size += info.st_size
+            except OSError:
+                pass
+    except (OSError, ValueError):
+        logging.exception('Could not prune compound previews')
+    return (count, size)
+
+
+def remove_retired(root=None):
+    """Delete what removed features left in the cache. Returns the cleanup thread, if one was needed."""
+    root = Path(root) if root is not None else CACHE_DIR
+    folder = root / 'ai-enhance'
+    try:
+        if not folder.is_dir() or folder.is_symlink() or folder.resolve().parent != root.resolve():
+            return None
+    except OSError:
+        return None
+    import shutil
+    thread = threading.Thread(target=shutil.rmtree, args=(folder,), kwargs=dict(ignore_errors=True), name='retired-cache', daemon=True)
+    thread.start()
+    return thread
+
+
+def clear_on_exit(settings=None, root=None, *, power=None, compounds=()):
     """Clear disposable project previews only after terminal shutdown."""
     result = (0,0)
     if (settings or {}).get(CLEAR_PLAYBACK_ON_EXIT, True):
+        if compounds:prune_compounds(compounds, root)
         keep=power_cache_files(power)
         result=clear_waveforms_on_exit(root,keep=keep)
         try:
@@ -346,15 +432,15 @@ class CacheManagerDialog(QDialog):
         self.component_group = QGroupBox('Installed optional downloads')
         self.component_layout = QVBoxLayout(self.component_group); self.component_rows = {}
         layout.addWidget(self.component_group)
-        self._generation = 0; self._scan_total = 0; self._scan_done = 0; self._sizes = None; self._scanning = False
+        self._generation = 0; self._scan_total = 0; self._scan_done = 0; self._sizes = None; self._scanning = False; self._clearing = None
         actions = QHBoxLayout()
         actions.addStretch(1)
         self.clear_button = QPushButton('Clear selected')
         self.clear_button.clicked.connect(self.clear_selected)
         actions.addWidget(self.clear_button)
-        done = QPushButton('Done')
-        done.clicked.connect(self.accept)
-        actions.addWidget(done)
+        self.done_button = QPushButton('Done')
+        self.done_button.clicked.connect(self.accept)
+        actions.addWidget(self.done_button)
         outer.addLayout(actions)
         self.refresh()
 
@@ -377,12 +463,16 @@ class CacheManagerDialog(QDialog):
             ready = root.is_dir() and not root.is_symlink() and any(root.iterdir())
             if ready and key not in self.component_rows:
                 row = QHBoxLayout(); check = QCheckBox(metadata.get(key, {}).get('name',
-                    {'vision': 'Face / background tools', 'vocals': 'Vocal separation', 'enhance': 'AI Enhance','offline-speech':'Offline English voice'}[key]))
+                    {'vision': 'Face / background tools', 'vocals': 'Vocal separation', 'graphics': 'NVIDIA graphics engine','offline-speech':'Offline English voice'}[key]))
                 amount = QLabel(); row.addWidget(check, 1); row.addWidget(amount); self.component_layout.addLayout(row)
                 self.component_rows[key] = (check, amount, row)
             if key in self.component_rows:
                 check, amount, row = self.component_rows[key]
                 check.setVisible(ready); amount.setVisible(ready); check.setEnabled(ready and key not in active_downloads)
+                if ready and kept(key, root):
+                    check.setChecked(False); check.setEnabled(False)
+                    if not check.text().endswith(')'):check.setText(check.text() + ' (needed, kept)')
+                    check.setToolTip('Needed for Vocal Only and for captions on your graphics card, so it is kept.')
                 if not ready:
                     check.setChecked(False)
                 else:
@@ -440,17 +530,32 @@ class CacheManagerDialog(QDialog):
             QApplication.processEvents(); time.sleep(.005)
         return not self._scanning
 
+    def wait_for_clear(self, timeout=30.):
+        """Process events until a background clear ends (used by tests)."""
+        import time
+        from PySide6.QtWidgets import QApplication
+        end = time.time() + timeout
+        while self._clearing and time.time() < end:
+            QApplication.processEvents(); time.sleep(.005)
+        return not self._clearing
+
     def closeEvent(self, event):
+        if self._clearing:
+            event.ignore(); return
         self._generation += 1
         super().closeEvent(event)
 
     def done(self, result):
+        if self._clearing:
+            return  # Playback and rendering must not start on files being deleted.
         self._generation += 1
         super().done(result)
 
     def clear_selected(self):
+        if self._clearing:
+            return
         selected = [category for category, (check, _) in self.rows.items() if check.isChecked()]
-        components = [key for key,(check,_,_) in self.component_rows.items() if check.isChecked()]
+        components = [key for key,(check,_,_) in self.component_rows.items() if check.isChecked() and check.isEnabled()]
         recovery_clear=self.recovery_check.isChecked()
         if not selected and not components and not recovery_clear:
             return
@@ -465,56 +570,55 @@ class CacheManagerDialog(QDialog):
         if recovery_clear:extra+='\nThe selected recovery copies will be permanently deleted. They cannot be rebuilt. Saved projects and source media stay in place.'
         if QMessageBox.question(self, 'Clear selected items?', f'Remove {size_text(total)} of selected items? Your saved projects and source media will not be deleted.'+extra) != QMessageBox.Yes:
             return
-        self.clear_button.setEnabled(False)
-        try:
-            recovery_count=recovery_bytes=0
-            if recovery_clear:
-                from .recovery_store import clear_inactive
-                recovery_count,recovery_bytes=clear_inactive();self.recovery_check.setChecked(False)
-            from .feature_packs import remove
-            for key in components:remove(key)
-            if components:
-                from .component_ui import events
-                events().changed.emit()
-            count, released = clear(selected) if selected else (0, 0)
-            count+=recovery_count;released+=recovery_bytes
-            gpu=getattr(getattr(window,'preview',None),'gpu',None) if selected else None
-            if selected and gpu:gpu.invalidate_caches()
-            if 'ai-enhance' in selected:
-                from . import enhance
-                from .enhance_preview import frames as enhanced_frames
-                enhance._images.clear();enhanced_frames.clear();enhance._range_indexes.clear()
-                window.preview.effect_cache.clear();window.preview.crop_cache.clear();window.preview.composition_cache.clear();window.preview.update()
-            if 'proxies' in selected:
-                frames=dict(window.preview.frames)
-                for key in list(window.transport.decoders):
-                    if key[3]=='video':window.transport.retire_decoder(key)
-                window.preview.frames.update(frames)
-                window.proxies.clear()
-                quality=getattr(window,'preview_quality',None)
-                if quality:
-                    quality.seek_ready.clear(); quality.seek_signatures.clear()
-                    quality.ready.clear(); quality.ready_signatures.clear()
-                    quality.compat_ready.clear(); quality.compat_signatures.clear()
-                window.transport.sync()
-            if 'vision-renders' in selected:
-                from .vision_effects import mask_image
-                mask_image.cache_clear()
-            window.timeline.thumbnails.clear()
-            window.timeline._scaled_thumbnails.clear()
-            window.timeline._waveform_pixmaps.clear()
-            window.timeline.viewport().update()
-            if 'thumbs' in selected:
-                if hasattr(window.media_panel,'_image_icon_cache'):
-                    window.media_panel._image_icon_cache.clear()
-                window.media_panel.refresh()
-            self.refresh()
-            remaining=scan(CACHE_DIR, selected)
-            kept=sum(remaining[key][0] for key in selected)
-            suffix=' Some in-use files could not be removed; close and reopen the project before retrying.' if kept else ' Previews will regenerate when needed.'
-            QMessageBox.information(self, 'Cache cleared', f'Removed {count} cached files ({size_text(released)}).'+suffix)
-        except (OSError,ValueError,RuntimeError) as error:
-            self.refresh()
-            QMessageBox.warning(self,'Removal not completed',str(error))
-        finally:
-            self.clear_button.setEnabled(True)
+        for widget in (self.clear_button, self.done_button, self.scroll_area):widget.setEnabled(False)
+        self.scan_progress.setRange(0, 0); self.scan_progress.show()
+        job = _ClearJob(selected, components, recovery_clear)
+        self._clearing = job.signals; self._clear_selection = selected
+        job.signals.step.connect(self.total.setText, Qt.QueuedConnection)
+        job.signals.finished.connect(self._clear_finished, Qt.QueuedConnection)
+        QThreadPool.globalInstance().start(job)
+
+    @Slot(object)
+    def _clear_finished(self, outcome):
+        self._clearing = None; selected = self._clear_selection
+        for widget in (self.scroll_area, self.done_button):widget.setEnabled(True)
+        self.recovery_check.setChecked(False)
+        if outcome['components']:
+            from .component_ui import events
+            events().changed.emit()
+        if selected:self._forget_cleared(self.window_, selected)
+        self.refresh()
+        if outcome['error']:
+            QMessageBox.warning(self, 'Removal not completed', outcome['error'])
+            return
+        suffix=' Some in-use files could not be removed; close and reopen the project before retrying.' if outcome['kept'] else ' Previews will regenerate when needed.'
+        QMessageBox.information(self, 'Cache cleared', f"Removed {outcome['count']} cached files ({size_text(outcome['released'])})."+suffix)
+
+    @staticmethod
+    def _forget_cleared(window, selected):
+        """Drop in-memory copies of what was just deleted."""
+        gpu=getattr(getattr(window,'preview',None),'gpu',None)
+        if gpu:gpu.invalidate_caches()
+        if 'proxies' in selected:
+            frames=dict(window.preview.frames)
+            for key in list(window.transport.decoders):
+                if key[3]=='video':window.transport.retire_decoder(key)
+            window.preview.frames.update(frames)
+            window.proxies.clear()
+            quality=getattr(window,'preview_quality',None)
+            if quality:
+                quality.seek_ready.clear(); quality.seek_signatures.clear()
+                quality.ready.clear(); quality.ready_signatures.clear()
+                quality.compat_ready.clear(); quality.compat_signatures.clear()
+            window.transport.sync()
+        if 'vision-renders' in selected:
+            from .vision_effects import mask_image
+            mask_image.cache_clear()
+        window.timeline.thumbnails.clear()
+        window.timeline._scaled_thumbnails.clear()
+        window.timeline._waveform_pixmaps.clear()
+        window.timeline.viewport().update()
+        if 'thumbs' in selected:
+            if hasattr(window.media_panel,'_image_icon_cache'):
+                window.media_panel._image_icon_cache.clear()
+            window.media_panel.refresh()

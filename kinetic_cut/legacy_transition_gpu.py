@@ -8,24 +8,45 @@ transform, while the native shader mirrors the inner draw operations.
 import copy
 import math
 
-NAMES = (
-    'Cross Dissolve', 'Dip to Color / White Flash', 'Dip to Black',
-    'Blur Dissolve', 'Additive Dissolve', 'Smooth Dissolve',
-    'Wipe Left', 'Wipe Right', 'Wipe Up', 'Wipe Down', 'Split Wipe',
-    'Clock Wipe', 'Push Left (Swipe)', 'Push Right (Swipe)',
-    'Push Up (Swipe)', 'Push Down (Swipe)', 'Slide In', 'Slide Out',
-    'Zoom In (Whoosh)', 'Whip Pan Transition', 'Digital Glitch',
-    'RGB Split Glitch', 'Film Roll', 'Lens Flare Flash', 'Pixelate',
-)
+from .animated_transitions import CLASSIC_NAMES as NAMES
 
 
 def descriptor(transition):
-    from PySide6.QtGui import QColor
-    props = transition.properties or {}
-    color = QColor(props.get('color', '#ffffff' if 'White' in transition.name else '#000000'))
-    return dict(mode=25 + NAMES.index(transition.name), legacy=True,
-                params=[color.redF(), color.greenF(), color.blueF(), color.alphaF()],
-                easing=props.get('easing', 'Ease In-Out'))
+    """Mode, six map parameters, flat colour and easing; the picture itself is defined in animated_transitions.classic()."""
+    from .animated_transitions import descriptor as mapped
+    return dict(mapped(transition), legacy=True)
+
+
+def box_ok(project, transition):
+    """True when the transition can work inside the two clips' shared rectangle: plain placed video, not turned or tilted."""
+    items = [project.item_by_id(v) for v in (transition.left_item_id, transition.right_item_id) if v]
+    if not items or not all(items):
+        return False
+    for item in items:
+        media = project.media_by_id(item.media_id); t = item.transform
+        if item.role in ('title', 'graphic') or not media or not media.width or not media.height:
+            return False
+        if t.rotation or t.pitch or t.yaw or 'rotation' in item.keyframes:
+            return False
+        if any(e.get('enabled', True) and e.get('category') == 'Visual FX' and e.get('subsection') != 'Zooms' for e in item.effects):
+            return False
+    return True
+
+
+def local(project, transition, layers=None):
+    """Whether this transition is drawn inside the clips' rectangle. The 25 originals always are; the others when
+    box_ok, and at export also only when both clips reach the exporter as their own unplaced pictures."""
+    from .animated_transitions import MAPPED_NAMES
+    if transition.name in NAMES:
+        return True
+    if transition.name not in MAPPED_NAMES or not box_ok(project, transition):
+        return False
+    if layers is not None:
+        for identifier in (transition.left_item_id, transition.right_item_id):
+            item = project.item_by_id(identifier) if identifier else None
+            if item and (identifier not in layers or layers[identifier].get('path') != project.media_by_id(item.media_id).path):
+                return False
+    return True
 
 
 def _evaluated(project, item, at):
@@ -35,7 +56,7 @@ def _evaluated(project, item, at):
     from .visual_fx import evaluate_visual_fx, apply_visual_fx_to_transform
     elapsed = max(0., min(item.duration, at - item.start))
     current = evaluated(item, elapsed)
-    fx = evaluate_visual_fx(current, elapsed, project.settings.width, project.settings.height)
+    fx = evaluate_visual_fx(current, elapsed, project.settings.width, project.settings.height, project)
     if fx.is_active:
         current = copy.copy(current)
         current.transform = copy.copy(current.transform)
@@ -135,11 +156,11 @@ def geometry(project, transition):
 
 def configure_layers(project, layers, error):
     """Attach native local pairs after ordinary endpoint recipes have succeeded."""
-    transitions = [t for t in project.transitions if t.name in NAMES and t.track in project.video_tracks
+    by_id = {layer['id']: layer for layer in layers if not layer.get('pair')}
+    transitions = [t for t in project.transitions if local(project, t, by_id) and t.track in project.video_tracks
                    and project.track_states.get(t.track, {}).get('visible', True)]
     if not transitions:
         return layers
-    by_id = {layer['id']: layer for layer in layers}
     pairs = []
     for trans in transitions:
         if any(t is not trans and t.track == trans.track and t.start < trans.end and t.end > trans.start for t in project.transitions):
@@ -150,6 +171,12 @@ def configure_layers(project, layers, error):
         except ValueError as exc:
             raise error(str(exc)) from exc
         data.update(has_a=bool(originals[0]), has_b=bool(originals[1]))
+        # The placement is taken from whichever clip leads at each moment, so the mirror flags are per frame too.
+        fps = project.settings.fps
+        def mirrored(n):
+            lead = originals[0] if originals[0] and ((n / fps - trans.start) / max(.05, trans.duration) < .5 or not originals[1]) else originals[1] or originals[0]
+            return [int(lead.transform.flip_horizontal), int(lead.transform.flip_vertical)] if lead and lead.role != 'background' else [0, 0]
+        data['legacy_mirror'] = [mirrored(n) for n in range(data['legacy_first_frame'], data['legacy_first_frame'] + len(data['legacy_geometry']))]
         for side, (identifier, original) in enumerate(zip((trans.left_item_id, trans.right_item_id), originals)):
             if original and (original.muted or original.track != trans.track):
                 raise error('muted or mismatched transition endpoint')

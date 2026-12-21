@@ -37,6 +37,15 @@ Item {
                 property vector4d colorB: Qt.vector4d(pass.settings.colorB[0],pass.settings.colorB[1],pass.settings.colorB[2],1)
                 property real mode: pass.settings.mode
                 property real effectTime: pass.settings.time
+                // Tracked face filters (face.frag): reshape sliders, artwork rectangle, amounts, the per-frame face map and the artwork.
+                function four(values) { return values ? Qt.vector4d(values[0],values[1],values[2],values[3]) : Qt.vector4d(0,0,0,0) }
+                property vector4d f0: four(pass.settings.f0)
+                property vector4d f1: four(pass.settings.f1)
+                property vector4d f2: four(pass.settings.f2)
+                property vector4d f3: four(pass.settings.f3)
+                property vector4d f4: four(pass.settings.f4)
+                property var faceMap: pass.settings.faceMap || source
+                property var faceArt: pass.settings.faceArt || pass.settings.faceMap || source
                 fragmentShader: pass.settings.shader || "../shaders/creative.frag.qsb"
             }
             ShaderEffectSource {

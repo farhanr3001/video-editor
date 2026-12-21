@@ -86,9 +86,3 @@ class GpuExportTests(unittest.TestCase):
         layer=recipe(self.p,self.preset,self.root,False,{'i':'prepared.mkv'})['layers'][0]
         self.assertEqual(layer['path'],'prepared.mkv');self.assertTrue(layer['cpu']);self.assertFalse(layer['still'])
         self.assertEqual(layer['crop'],[0.,0.,1.,1.]);self.assertEqual(layer['size'],[1366,960]);self.assertEqual(layer['in_point'],0.)
-    def test_enhanced_source_is_required_and_pixel_effects_are_not_applied_twice(self):
-        item=self.p.timeline[0];item.brightness=.2;item.sharpen=1
-        item.effects=[dict(name='AI Enhance',enabled=True),dict(name='Gaussian Blur',horizontal=20,vertical=20)]
-        with self.assertRaisesRegex(Unsupported,'prepared'):recipe(self.p,self.preset,self.root,False)
-        layer=recipe(self.p,self.preset,self.root,False,{'i':'enhanced.mkv'})['layers'][0]
-        self.assertEqual(layer['operations'],[]);self.assertEqual(layer['keys'],[]);self.assertEqual(layer['path'],'enhanced.mkv')

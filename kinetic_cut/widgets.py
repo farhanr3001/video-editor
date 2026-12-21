@@ -144,11 +144,15 @@ class PreviewCanvas(QWidget):
     def set_transform_controls_visible(self, visible: bool):
         self.transform_controls_visible = bool(visible)
         if not visible:
+            from . import zoom_handles
+            zoom_handles.end(self)
             self.drag_origin=None; self.drag_item=None; self.drag_text=None; self.drag_mode=""; self.drag_handle=None
         self.update()
 
     def set_read_only(self, value):
         self.read_only=bool(value)
+        from . import zoom_handles
+        zoom_handles.end(self)
         self.drag_origin=None; self.drag_item=None; self.drag_text=None; self.drag_mode=""; self.drag_handle=None
         self.setCursor(Qt.ArrowCursor); self.update()
 
@@ -245,7 +249,7 @@ class PreviewCanvas(QWidget):
             from .keyframes import evaluated
             item=evaluated(item,self.project.playhead-item.start)
             from .visual_fx import evaluate_visual_fx, apply_visual_fx_to_transform
-            vfx=evaluate_visual_fx(item,self.project.playhead-item.start,self.project.settings.width,self.project.settings.height)
+            vfx=evaluate_visual_fx(item,self.project.playhead-item.start,self.project.settings.width,self.project.settings.height,self.project)
             if vfx.is_active:
                 item=copy.copy(item); item.transform=copy.copy(item.transform)
                 apply_visual_fx_to_transform(item.transform,vfx)
@@ -350,8 +354,10 @@ class PreviewCanvas(QWidget):
                 rotation=evaluated(item,self.project.playhead-item.start).transform.rotation
         if item.role=='graphic':
             frame=self.composition_rect()
-            anchor=QPointF(frame.left()+item.transform.x*frame.width()+item.transform.anchor_x*factor,
-                           frame.top()+item.transform.y*frame.height()+item.transform.anchor_y*factor)
+            from .watermark import position
+            place=position(self.project,item)
+            anchor=QPointF(frame.left()+place.x*frame.width()+item.transform.anchor_x*factor,
+                           frame.top()+place.y*frame.height()+item.transform.anchor_y*factor)
         transform = QTransform()
         transform.translate(anchor.x(), anchor.y())
         transform.rotate(rotation)
@@ -368,17 +374,26 @@ class PreviewCanvas(QWidget):
         rotation_handle = transform.map(anchor + QPointF(0, -handle_distance))
         return anchor, corners, sides, rotation_handle, handle_distance
 
+    @staticmethod
+    def _small_text_body(item,corners,sides,point):
+        """A watermark is smaller than its grips: inside it means move, the exact grips still resize."""
+        from .watermark import is_watermark
+        return (is_watermark(item) and QPolygonF(corners).containsPoint(point,Qt.OddEvenFill)
+                and min((point-corner).manhattanLength() for corner in corners+sides)>4)
+
     def _draw_transform_box(self,painter,item,target):
+        from . import zoom_handles
+        item,target=zoom_handles.box(self,item) or (item,target)
         self._draw_center_guide(painter)
         anchor,corners,sides,rotation_handle,rotation_radius=self._transform_geometry(item,target)
         painter.setPen(QPen(QColor("#dadde4"), 1))
         painter.setBrush(Qt.NoBrush); painter.drawPolygon(QPolygonF(corners))
         for index,corner in enumerate(corners):
-            active=(self.drag_item is item and self.drag_mode=="scale" or self.drag_text and self.drag_text[1]==item.id and self.drag_mode=='headline_scale') and self.drag_handle==index
+            active=(self.drag_item is item and self.drag_mode in ("scale","zoom_scale") or self.drag_text and self.drag_text[1]==item.id and self.drag_mode=='headline_scale') and self.drag_handle==index
             painter.setPen(QPen(QColor("#3d8cff"), 1)); painter.setBrush(QColor("#3d8cff") if active else QColor("#f5f6fa"))
             painter.drawRect(QRectF(corner.x()-5, corner.y()-5, 10, 10))
         for index,side in enumerate(sides):
-            active=(self.drag_item is item and self.drag_mode in {"scale_x","scale_y"} or self.drag_text and self.drag_text[1]==item.id and self.drag_mode=='headline_scale') and self.drag_handle==f"side-{index}"
+            active=(self.drag_item is item and self.drag_mode in {"scale_x","scale_y","zoom_scale_x","zoom_scale_y"} or self.drag_text and self.drag_text[1]==item.id and self.drag_mode=='headline_scale') and self.drag_handle==f"side-{index}"
             painter.setPen(QPen(QColor("#3d8cff"),1)); painter.setBrush(QColor("#3d8cff") if active else QColor("#f4f6f8")); painter.drawEllipse(side,4,4)
         if self.drag_item is item and self.drag_mode=="rotate":
             if self._is_headline(item):
@@ -418,7 +433,6 @@ class PreviewCanvas(QWidget):
         from .preview_raster import RasterContext
         from .vision_effects import active
         from .tracking_effect import active as tracking_active
-        from .enhance import active as enhance_active
         from .visual_fx import evaluate_visual_fx
         project=self.project
         if not project:return None
@@ -426,9 +440,9 @@ class PreviewCanvas(QWidget):
         for track in project.video_tracks:
             item=self._active(track)
             if not item or self.active_frames.get(item.id)!=key:continue
-            if item.keyframes or active(item) or tracking_active(item) or enhance_active(item):continue
+            if item.keyframes or active(item) or tracking_active(item):continue
             if project.transition_at_time(track,project.playhead):continue
-            if evaluate_visual_fx(item,project.playhead-item.start,project.settings.width,project.settings.height).is_active:continue
+            if evaluate_visual_fx(item,project.playhead-item.start,project.settings.width,project.settings.height,project).is_active:continue
             if item.role!='background' and not self._has_pixel_effects(item):continue
             target=rect if item.role=='background' else self._layer_rect(item,image,rect,item.role=='facecam')
             requests.append((copy.deepcopy(item),QRectF(target),QRectF(rect)))
@@ -504,7 +518,8 @@ class PreviewCanvas(QWidget):
 
         from .native_animation import required,frame as native_frame
         from .animated_transitions import ALL_NAMES as animated_names
-        if trans.name in animated_names or any(i and required(i) for i in (item_a,item_b)):
+        from .legacy_transition_gpu import box_ok
+        if (trans.name in animated_names and not box_ok(self.project,trans)) or any(i and required(i) for i in (item_a,item_b)):
             def raster(item):
                 if not item:return None
                 t=min(item.duration-1/self.project.settings.fps,max(0,self.project.playhead-item.start))
@@ -532,7 +547,7 @@ class PreviewCanvas(QWidget):
             elapsed_a = min(item_a.duration, max(0.0, self.project.playhead - item_a.start))
             item_a = evaluated(item_a, elapsed_a)
             from .visual_fx import evaluate_visual_fx, apply_visual_fx_to_transform
-            vfx_a = evaluate_visual_fx(item_a, elapsed_a, self.project.settings.width, self.project.settings.height)
+            vfx_a = evaluate_visual_fx(item_a, elapsed_a, self.project.settings.width, self.project.settings.height, self.project)
             if vfx_a.is_active:
                 item_a = copy.copy(item_a)
                 item_a.transform = copy.copy(item_a.transform)
@@ -550,7 +565,7 @@ class PreviewCanvas(QWidget):
             elapsed_b = max(0.0, min(item_b.duration, self.project.playhead - item_b.start))
             item_b = evaluated(item_b, elapsed_b)
             from .visual_fx import evaluate_visual_fx, apply_visual_fx_to_transform
-            vfx_b = evaluate_visual_fx(item_b, elapsed_b, self.project.settings.width, self.project.settings.height)
+            vfx_b = evaluate_visual_fx(item_b, elapsed_b, self.project.settings.width, self.project.settings.height, self.project)
             if vfx_b.is_active:
                 item_b = copy.copy(item_b)
                 item_b.transform = copy.copy(item_b.transform)
@@ -734,32 +749,8 @@ class PreviewCanvas(QWidget):
         return draw(painter,key,self.project,frame_rect)
 
     def _draw_effect_center(self,painter,frame_rect):
-        win = self.window()
-        transport = getattr(win, "transport", None)
-        is_paused = transport is None or not getattr(transport, "playing", False)
-        inspector = getattr(win, "inspector", None)
-        inspector_toggle = getattr(win, "inspector_toggle", None)
-        inspector_open = (inspector_toggle is None or inspector_toggle.isChecked())
-        tabs = getattr(inspector, "tabs", None)
-        effects_tab_active = (tabs is None) or (tabs.tabText(tabs.currentIndex()) == "Effects")
-        timeline = getattr(win, "timeline", None)
-        timeline_selected = (self.selected_item_id in getattr(timeline, "selected_ids", {self.selected_item_id})) if timeline else bool(self.selected_item_id)
-
-        if is_paused and inspector_open and effects_tab_active and timeline_selected and self.selected_item_id:
-            sel_item=self.project.item_by_id(self.selected_item_id)
-            if sel_item and getattr(sel_item,"effects",None):
-                vfx_fx=next((e for e in sel_item.effects if e.get("category")=="Visual FX" and e.get("enabled",True) and ("center_x" in e or "ken_burns_start_x" in e)),None)
-                if vfx_fx:
-                    fx=float(vfx_fx.get("center_x",vfx_fx.get("ken_burns_start_x",0.5)))
-                    fy=float(vfx_fx.get("center_y",vfx_fx.get("ken_burns_start_y",0.5)))
-                    cx=frame_rect.left()+fx*frame_rect.width(); cy=frame_rect.top()+fy*frame_rect.height()
-                    painter.save(); painter.setRenderHint(QPainter.Antialiasing)
-                    painter.setPen(QPen(QColor(61,140,255,180),1.5,Qt.DashLine)); painter.setBrush(QColor(61,140,255,25))
-                    painter.drawEllipse(QPointF(cx,cy),16,16)
-                    painter.setPen(QPen(QColor("#3d8cff"),1.5))
-                    painter.drawLine(QPointF(cx-8,cy),QPointF(cx+8,cy))
-                    painter.drawLine(QPointF(cx,cy-8),QPointF(cx,cy+8))
-                    painter.restore()
+        from . import zoom_handles
+        zoom_handles.draw_focal(self,painter)
 
     def _paint_scene(self,painter,frame_rect):
         source = self.frame; self.text_rects={}; overlay=None; vision_notice=''
@@ -796,7 +787,7 @@ class PreviewCanvas(QWidget):
                 from .keyframes import evaluated
                 item = evaluated(item, self.project.playhead - item.start)
                 from .visual_fx import evaluate_visual_fx, apply_visual_fx_to_transform
-                vfx = evaluate_visual_fx(item, self.project.playhead - item.start, self.project.settings.width, self.project.settings.height)
+                vfx = evaluate_visual_fx(item, self.project.playhead - item.start, self.project.settings.width, self.project.settings.height, self.project)
                 if vfx.is_active:
                     item = copy.copy(item); item.transform = copy.copy(item.transform)
                     apply_visual_fx_to_transform(item.transform, vfx)
@@ -919,9 +910,16 @@ class PreviewCanvas(QWidget):
                     self.drag_text=(kind,item_id,style); self.drag_mode="text_move"; self.drag_origin=point.toPoint(); self.drag_position=(style.position_x,style.position_y)
                     self._begin_center_drag(text_hit[2],style.position_x)
                 self.update(); return
+        from . import zoom_handles
+        if self.transform_controls_visible and zoom_handles.over_focal(self,point) and zoom_handles.begin(self,'zoom_focal','focal',point):
+            self.setCursor(Qt.SizeAllCursor); return
         visible = self._visible_items()
         selected = next(((i, image, rect) for i, image, rect in visible if i.id == self.selected_item_id), None)
         if selected and (selected[0].keyframes or self.project.track_states.get(selected[0].track,{}).get('locked')):selected=None
+        # An active Visual FX hands out a changed copy; edits belong on the clip itself.
+        if selected:selected=(self.project.item_by_id(selected[0].id) or selected[0],selected[1],selected[2])
+        zoom_box=zoom_handles.box(self,selected[0]) if selected else None
+        if zoom_box:selected=(zoom_box[0],selected[1],zoom_box[1])
         if selected and self.transform_controls_visible:
             anchor,corners,sides,rotation_handle,_=self._transform_geometry(selected[0],selected[2])
             # Thin graphics can put a side grip inside another grip's hit radius.
@@ -932,11 +930,15 @@ class PreviewCanvas(QWidget):
             grips += [((point-h).manhattanLength(),14,'scale',n) for n,h in enumerate(corners)]
             grips += [((point-h).manhattanLength(),12,mode,f'side-{n}') for n,(h,mode) in enumerate(zip(sides,('scale_y','scale_x','scale_y','scale_x')))]
             nearest=min((g for g in grips if g[0]<=g[1]),key=lambda g:g[0],default=None)
+            if self._small_text_body(selected[0],corners,sides,point):nearest=None
             grip=(nearest[2],nearest[3]) if nearest else None
             if grip==('rotate','rotation'):
                 self.drag_item=selected[0]; self.drag_mode="rotate"; self.drag_origin=point.toPoint(); self.drag_handle="rotation"; self.update(); return
             if grip==('anchor','anchor'):
                 self.drag_item=selected[0]; self.drag_mode="anchor"; self.drag_origin=point.toPoint(); self.drag_anchor=(selected[0].transform.anchor_x,selected[0].transform.anchor_y); self.drag_handle="anchor"; self.update(); return
+            if zoom_box and grip and grip[0] in ('scale','scale_x','scale_y'):
+                # On the Effects tab these grips set the zoom's Target Scale, not the clip's own size.
+                if zoom_handles.begin(self,'zoom_'+grip[0],grip[1],point):self.setCursor(Qt.ArrowCursor); return
             for index,handle in enumerate(corners):
                 if grip==('scale',index):
                     self.drag_item = selected[0]; self.drag_mode = "scale"; self.drag_origin = point.toPoint()
@@ -957,7 +959,7 @@ class PreviewCanvas(QWidget):
                     if QPolygonF(self._transform_geometry(i,rect)[1]).containsPoint(point,Qt.OddEvenFill)),None)
         if not hit:
             return
-        item = hit[0]
+        item = self.project.item_by_id(hit[0].id) or hit[0]
         self.selected_item_id = item.id; self.selected_layer = item.track
         self.itemSelected.emit(item.id); self.layerSelected.emit(item.track); self.update()
         if self.project.track_states.get(item.track,{}).get('locked'):return
@@ -971,8 +973,10 @@ class PreviewCanvas(QWidget):
         if not self.transform_controls_visible:
             return
         self.drag_item = item; self.drag_mode = "move"; self.drag_origin = point.toPoint()
-        self.drag_position=(item.transform.x,item.transform.y)
-        self._begin_center_drag(QPolygonF(self._transform_geometry(item,hit[2])[1]).boundingRect(),item.transform.x)
+        from .watermark import position
+        self.drag_place=position(self.project,item)
+        self.drag_position=(self.drag_place.x,self.drag_place.y)
+        self._begin_center_drag(QPolygonF(self._transform_geometry(item,hit[2])[1]).boundingRect(),self.drag_place.x)
 
     def mouseMoveEvent(self, event):
         if self.pan_origin is not None:
@@ -995,7 +999,10 @@ class PreviewCanvas(QWidget):
                     and not self.project.track_states.get(title.track,{}).get('locked')
                     and any((point-QPointF(handle)).manhattanLength()<=12 for handle in self._handles(title_rect))):
                 self.setCursor(Qt.ArrowCursor); return
+            from . import zoom_handles
+            if zoom_handles.over_focal(self,point):self.setCursor(Qt.SizeAllCursor); return
             selected = next(((item,rect) for item,_,rect in self._visible_items() if item.id == self.selected_item_id),None)
+            if selected:selected=zoom_handles.box(self,selected[0]) or selected
             geometry=self._transform_geometry(*selected) if selected else None
             grip=None
             if geometry:
@@ -1005,6 +1012,7 @@ class PreviewCanvas(QWidget):
                 hover_grips += [((point-h).manhattanLength(),14,'resize') for h in geometry[1]]
                 hover_grips += [((point-h).manhattanLength(),12,'resize') for h in geometry[2]]
                 nearest=min((g for g in hover_grips if g[0]<=g[1]),key=lambda g:g[0],default=None)
+                if self._small_text_body(selected[0],geometry[1],geometry[2],point):nearest=None
                 grip=nearest[2] if nearest else None
             if grip=='rotate':
                 self.setCursor(Qt.CrossCursor)
@@ -1032,9 +1040,13 @@ class PreviewCanvas(QWidget):
         if self.drag_mode=="graphic_move" and self.drag_text:
             kind,item_id,transform=self.drag_text; transform.x=self._snap_drag_center(self.drag_position[0]+(point.x()-self.drag_origin.x())/frame_rect.width()); transform.y=self.drag_position[1]+(point.y()-self.drag_origin.y())/frame_rect.height()
             self.transformChanged.emit(item_id); self.update(); return
+        if self.drag_mode.startswith('zoom_'):
+            from . import zoom_handles
+            zoom_handles.drag(self,point); self.transformChanged.emit(item.id); self.update(); return
         if self.drag_mode == "move":
-            item.transform.x=self._snap_drag_center(self.drag_position[0]+(point.x()-self.drag_origin.x())/frame_rect.width())
-            item.transform.y=self.drag_position[1]+(point.y()-self.drag_origin.y())/frame_rect.height()
+            place=self.drag_place
+            place.x=self._snap_drag_center(self.drag_position[0]+(point.x()-self.drag_origin.x())/frame_rect.width())
+            place.y=self.drag_position[1]+(point.y()-self.drag_origin.y())/frame_rect.height()
         elif self.drag_mode=="anchor":
             factor=max(.0001,frame_rect.width()/self.project.settings.width)
             item.transform.anchor_x=self.drag_anchor[0]+(point.x()-self.drag_origin.x())/factor; item.transform.anchor_y=self.drag_anchor[1]+(point.y()-self.drag_origin.y())/factor
@@ -1063,6 +1075,9 @@ class PreviewCanvas(QWidget):
     def mouseReleaseEvent(self, _):
         self.center_guide_active=False
         if self.pan_origin is not None:self.pan_origin=None; self.setCursor(Qt.ArrowCursor); return
+        if self.drag_mode.startswith('zoom_'):
+            from . import zoom_handles
+            zoom_handles.end(self)
         if self.drag_item:self.interactionFinished.emit(self.drag_item.id)
         if self.drag_text:self.interactionFinished.emit(self.drag_text[1])
         self.drag_origin = None

@@ -31,7 +31,7 @@ DEFAULT_SHORTCUTS = {
     "shuttle_forward": "L", "mark_in": "I", "mark_out": "O",
     "cut": "Ctrl+B", "delete": "Backspace", "ripple_delete": "Delete",
     "undo": "Ctrl+Z", "redo": "Ctrl+Shift+Z", "selection_mode": "A",
-    "blade_mode": "B", "crop_selected": "C", "snapping": "N",
+    "blade_mode": "B", "gap_mode": "Shift+G", "crop_selected": "C", "snapping": "N",
     "vertical_layout": "V", "captions": "G", "remove_silence": "Shift+S",
     "instant_package": "Ctrl+Shift+I",
     "retime_controls": "Ctrl+R",

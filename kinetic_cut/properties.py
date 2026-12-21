@@ -10,7 +10,7 @@ from PySide6.QtGui import QColor, QFontDatabase,QTextCursor
 from PySide6.QtMultimedia import QMediaPlayer
 from .audio_output import QAudioOutput
 from .media_source import set_media_source
-from PySide6.QtWidgets import (QWidget,QVBoxLayout,QHBoxLayout,QFormLayout,QGridLayout,QLabel,QSlider,
+from PySide6.QtWidgets import (QFrame,QWidget,QVBoxLayout,QHBoxLayout,QFormLayout,QGridLayout,QLabel,QSlider,
     QToolButton,QTabWidget,QStackedWidget,QScrollArea,QCheckBox,QPlainTextEdit,
     QTableWidget,QTableWidgetItem,QTableWidgetSelectionRange,QColorDialog,QPushButton,QProgressBar,QLayout,QMenu,QLineEdit,QMessageBox)
 from .controls import SafeDoubleSpinBox, SafeComboBox, SafeSlider, InspectorSection
@@ -42,7 +42,7 @@ class ValueRow(QWidget):
         self.spin.valueChanged.connect(self.change); self.slider.valueChanged.connect(lambda v:self.spin.setValue(self.slider_to_value(v)))
         self.spin.scrubStarted.connect(lambda:self.scrub_history(True)); self.spin.scrubFinished.connect(lambda:self.scrub_history(False))
         self.slider.sliderPressed.connect(lambda:self.scrub_history(True)); self.slider.sliderReleased.connect(lambda:self.scrub_history(False))
-        reset.clicked.connect(lambda:self.change(default,True)); self.set_values([default])
+        reset.clicked.connect(lambda:self.change(self.default,True)); self.set_values([default])
     def set_maximum(self, max_val: float):
         max_val = max(self.low + 0.01, float(max_val))
         self.high = max_val
@@ -286,6 +286,8 @@ class PropertiesPanel(QWidget):
 
         from .creative_ui import CreativeControls
         self.creative_panel=CreativeControls(self);root.addWidget(self.creative_panel)
+        from .face_ui import FaceControls
+        self.face_panel=FaceControls(self);root.addWidget(self.face_panel)
 
         # Visual FX dedicated controls
         self.vfx_panel=QWidget(); vfx_root=QVBoxLayout(self.vfx_panel); vfx_root.setContentsMargins(0,0,0,0); vfx_root.setSpacing(6)
@@ -335,9 +337,24 @@ class PropertiesPanel(QWidget):
         self.vfx_zoom_panel=QWidget(); zoom_vbox=QVBoxLayout(self.vfx_zoom_panel); zoom_vbox.setContentsMargins(0,0,0,0)
         zoom_form=self.section(zoom_vbox,"Zoom Settings",self.reset_vfx_zoom)
         self.vfx_zoom_start=ValueRow(0.1,5.0,1.0,0.05,True); self.vfx_zoom_start.edited.connect(lambda v,d:self.edit_effect("zoom_start",v)); zoom_form.addRow("Start Scale",self.vfx_zoom_start)
-        self.vfx_zoom_target=ValueRow(0.1,5.0,1.35,0.05,True); self.vfx_zoom_target.edited.connect(lambda v,d:self.edit_effect("zoom_target",v)); zoom_form.addRow("Target Scale",self.vfx_zoom_target)
-        self.vfx_center_x=ValueRow(0.0,1.0,0.5,0.01,True); self.vfx_center_x.edited.connect(lambda v,d:self.edit_effect("center_x",v)); zoom_form.addRow("Focal Point X",self.vfx_center_x)
-        self.vfx_center_y=ValueRow(0.0,1.0,0.5,0.01,True); self.vfx_center_y.edited.connect(lambda v,d:self.edit_effect("center_y",v)); zoom_form.addRow("Focal Point Y",self.vfx_center_y)
+        self.vfx_zoom_form=zoom_form
+        def pair(low,high,default,step,first,second,between=None):
+            # Two short number boxes on one line, as in Transform > Zoom.
+            host=QWidget(); line=QHBoxLayout(host); line.setContentsMargins(0,0,0,0); line.setSpacing(4); boxes=[]
+            for n,(letter,key) in enumerate((("X",first),("Y",second))):
+                if n and between:line.addWidget(between)
+                box=ValueRow(low,high,default,step,False); box.spin.setFixedWidth(66); box.reset.hide(); box.setFixedWidth(66)
+                box.edited.connect(lambda v,d,k=key:self.edit_effect(k,v)); line.addWidget(QLabel(letter)); line.addWidget(box); boxes.append(box)
+            line.addStretch(1); return host,boxes
+        self.vfx_zoom_link=QToolButton(); self.vfx_zoom_link.setCheckable(True); self.vfx_zoom_link.setChecked(True); self.vfx_zoom_link.setIcon(lucide_icon("link"))
+        self.vfx_zoom_link.setToolTip("Link Target Scale X/Y. Unlink to stretch only the width or only the height."); self.vfx_zoom_link.setAccessibleName("Link Target Scale X and Y")
+        self.vfx_zoom_link.toggled.connect(lambda v:self.edit_effect("zoom_linked",v))
+        target_row,(self.vfx_zoom_target,self.vfx_zoom_target_y)=pair(0.1,5.0,1.35,0.05,"zoom_target","zoom_target_y",self.vfx_zoom_link)
+        target_row.setToolTip("How big the clip is when the zoom arrives. You can also drag the box handles in the viewer.")
+        zoom_form.addRow("Target Scale",target_row)
+        focal_row,(self.vfx_center_x,self.vfx_center_y)=pair(0.0,1.0,0.5,0.01,"center_x","center_y")
+        focal_row.setToolTip("The place in the clip the zoom moves towards: 0 is the left or top edge, 1 the right or bottom. You can also drag the blue circle in the viewer.")
+        zoom_form.addRow("Focal Point",focal_row)
         focal_chips=QWidget(); focal_layout=QHBoxLayout(focal_chips); focal_layout.setContentsMargins(0,0,0,0); focal_layout.setSpacing(4)
         for label,(fx,fy) in [("Center",(0.5,0.5)),("Face",(0.5,0.35)),("Left",(0.3,0.5)),("Right",(0.7,0.5))]:
             b=QPushButton(label); b.setFixedHeight(22); b.setProperty('compact',True); b.clicked.connect(lambda _,px=fx,py=fy:[self.vfx_center_x.change(px,True),self.edit_effect("center_x",px),self.vfx_center_y.change(py,True),self.edit_effect("center_y",py)]); focal_layout.addWidget(b)
@@ -381,19 +398,12 @@ class PropertiesPanel(QWidget):
         self.effect_note=QLabel(); self.effect_note.setWordWrap(True); self.effect_note.setObjectName("emptyState"); root.addWidget(self.effect_note)
         from .tracking_ui import TrackingPanel
         self.tracking_panel=TrackingPanel(self); root.addWidget(self.tracking_panel); self.tracking_panel.hide()
-        from .enhance_ui import EnhancePanel
-        self.enhance_panel=EnhancePanel(self);root.addWidget(self.enhance_panel);self.enhance_panel.hide()
         self.vision_reanalyse=QPushButton('Re-analyse current crop'); self.vision_reanalyse.clicked.connect(self.reanalyse_vision); root.addWidget(self.vision_reanalyse); self.vision_reanalyse.hide()
-        self.vision_customize=QPushButton('Customize Face…'); self.vision_customize.clicked.connect(self.customize_vision); root.addWidget(self.vision_customize); self.vision_customize.hide()
         root.addStretch(); return panel
 
     def reanalyse_vision(self):
         from .vision_ui import begin
         begin(self.window,reanalyse=True)
-
-    def customize_vision(self):
-        from .vision_ui import customize
-        customize(self.window)
 
     def build_colors(self):
         panel=QWidget(); root=QVBoxLayout(panel); root.setContentsMargins(0,0,0,0)
@@ -551,6 +561,11 @@ class PropertiesPanel(QWidget):
         self.zoom_y.set_values([i.transform.effective_scale_y for i in targets])
         self.changed.emit()
 
+    def _tab_enabled(self,index,on):
+        # Qt restyles the whole tab bar even when nothing changes (about 4 ms a call,
+        # four calls on every click in the timeline), so only tell it about a change.
+        if self.tabs.isTabEnabled(index)!=bool(on):self.tabs.setTabEnabled(index,bool(on))
+
     def select(self,item_id):
         if item_id != self.item_id and self._title_tts_request and self._title_tts_request["preview"]:
             self.cancel_title_tts()
@@ -571,12 +586,12 @@ class PropertiesPanel(QWidget):
         if item and item.role=="title":
             self.caption_id=""; self.updating=True; self.video_stack.setCurrentIndex(2); self.filename.setText("Title — "+(item.title_text or "Basic Title").replace("\n"," ")[:45])
             if self.title_text.toPlainText()!=item.title_text:self.title_text.blockSignals(True); self.title_text.setPlainText(item.title_text); self.title_text.moveCursor(QTextCursor.End); self.title_text.blockSignals(False)
-            for index in range(4):self.tabs.setTabEnabled(index,index==0)
+            for index in range(4):self._tab_enabled(index,index==0)
             self.tabs.setCurrentIndex(0); self.updating=False; self.relocate_style(); self.refresh_title(); return
         if item and item.role=="graphic":
             self.caption_id=""; self.updating=True; self.video_stack.setCurrentIndex(3); self.filename.setText(f"Graphic — {item.graphic_type or 'Graphic'}")
-            for index in range(4):self.tabs.setTabEnabled(index,index==0)
-            self.tabs.setCurrentIndex(0); self.updating=False; self.refresh_graphic(); return
+            for index in range(4):self._tab_enabled(index,index==0)
+            self.tabs.setCurrentIndex(0); self.updating=False; self.relocate_style(); self.refresh_graphic(); return
         if self.caption_id and not item and self.current_caption() and self.window.timeline.selected_caption==self.caption_id:self.refresh_caption(); return
         self.caption_id=""; self.video_stack.setCurrentIndex(0); self.updating=True
         primary_audio=bool(item and item.track in p.audio_tracks)
@@ -586,7 +601,7 @@ class PropertiesPanel(QWidget):
         self.video.setEnabled(video); self.audio.setEnabled(audio); self.effects.setEnabled(has_effects); self.colors.setEnabled(video)
         source=p.media_by_id(item.media_id) if item else None
         self.advanced_colours.setEnabled(bool(video and self.grade_target()[0]))
-        self.tabs.setTabEnabled(0,video); self.tabs.setTabEnabled(1,audio or any(m.has_audio for m in p.media)); self.tabs.setTabEnabled(2,has_effects); self.tabs.setTabEnabled(3,video)
+        self._tab_enabled(0,video); self._tab_enabled(1,audio or any(m.has_audio for m in p.media)); self._tab_enabled(2,has_effects); self._tab_enabled(3,video)
         # Keep tab selection stable across video/empty selections. Disabling a
         # tab makes Qt silently choose another one and loses the user's choice.
         self.audio_subtabs.widget(1).setEnabled(audio)
@@ -618,24 +633,21 @@ class PropertiesPanel(QWidget):
         from .effects import ADJUSTABLE, DESCRIPTIONS
         from .visual_fx import VISUAL_FX_SET, SUBSECTION_BY_EFFECT
         effect=self.effect()
-        self.enhance_panel.refresh(effect)
         self.voice_panel.refresh(effect)
         self.creative_panel.refresh(effect)
+        self.face_panel.refresh(effect)
         self.attached_panel.refresh(effect)
         tracking=bool(effect and effect.get('name')=='Object Tracking')
         self.tracking_panel.setVisible(tracking)
         self.vision_reanalyse.hide()
-        self.vision_customize.hide()
         if not effect:
             self.vfx_panel.hide(); return
         from .creative_effects import NAMES as CREATIVE_NAMES
-        if effect.get('name') in CREATIVE_NAMES or effect.get('name')=='Attach Image':
+        from .face_filters import NAMES as FACE_NAMES
+        if effect.get('name') in CREATIVE_NAMES or effect.get('name')=='Attach Image' or effect.get('name') in FACE_NAMES:
             self.vfx_panel.hide();self.effect_detail.hide();self.key_panel.hide();self.effect_amount_panel.hide();self.effect_note.hide()
             previous=self.updating;self.updating=True
             self.effect_enabled.setText(effect['name']);self.effect_enabled.setChecked(effect.get('enabled',True));self.updating=previous;return
-        if effect.get('name')=='AI Enhance':
-            self.vfx_panel.hide();self.effect_detail.hide();self.key_panel.hide();self.effect_amount_panel.hide();self.effect_note.hide()
-            self.updating=True;self.effect_enabled.setText('AI Enhance');self.effect_enabled.setChecked(effect.get('enabled',True));self.updating=False;return
         if tracking:
             self.vfx_panel.hide(); self.effect_detail.hide(); self.key_panel.hide(); self.effect_amount_panel.hide(); self.effect_note.hide()
             self.updating=True
@@ -691,7 +703,11 @@ class PropertiesPanel(QWidget):
                 def_att = round(max(0.01, (cur_dur - hold_v) / 2.0), 3)
                 self.vfx_zoom_attack.set_values([float(effect.get("zoom_attack_duration", def_att))])
             self.vfx_zoom_start.set_values([effect.get("zoom_start",1.0)])
-            self.vfx_zoom_target.set_values([effect.get("zoom_target",1.35)])
+            from .visual_fx import zoom_targets
+            target_x,target_y=zoom_targets(effect)
+            self.vfx_zoom_target.set_values([target_x]); self.vfx_zoom_target_y.set_values([target_y])
+            self.vfx_zoom_link.blockSignals(True); self.vfx_zoom_link.setChecked(bool(effect.get("zoom_linked",True))); self.vfx_zoom_link.blockSignals(False)
+            self.vfx_zoom_form.setRowVisible(self.vfx_bounce_amp,name=="Zoom Bounce"); self.vfx_zoom_form.setRowVisible(self.vfx_shake_int,name=="Zoom + Shake")
             self.vfx_center_x.set_values([effect.get("center_x",0.5)])
             self.vfx_center_y.set_values([effect.get("center_y",0.5)])
             self.vfx_bounce_amp.set_values([effect.get("bounce_amplitude",0.25)])
@@ -722,7 +738,6 @@ class PropertiesPanel(QWidget):
         self.effect_note.setText(DESCRIPTIONS.get(effect.get("name"),"Adjust this preset using the clip's Video, Audio or Colours controls."))
         from .vision_effects import NAMES as VISION_NAMES,status
         vision=effect.get('name') in VISION_NAMES; self.vision_reanalyse.setVisible(vision)
-        self.vision_customize.setVisible(effect.get('name')=='Custom Face')
         if vision:
             item=self.window.project.item_by_id(self.item_id); media=self.window.project.media_by_id(item.media_id)
             note=status(item,media,item.source_time(self.window.project.playhead))
@@ -748,6 +763,7 @@ class PropertiesPanel(QWidget):
         if not effect:return
         from .visual_fx import default_visual_fx
         d=default_visual_fx(effect.get("name","Punch Zoom"))
+        self.edit_effect("zoom_linked",True)
         for k in ("zoom_start","zoom_target","center_x","center_y","bounce_amplitude","shake_intensity"):
             if k in d:self.edit_effect(k,d[k])
         self.refresh_effect()
@@ -794,7 +810,7 @@ class PropertiesPanel(QWidget):
         item=self.window.project.item_by_id(self.item_id); effect=self.effect()
         if not item or not effect:return
         from .visual_fx import bake_visual_fx_to_keyframes
-        if bake_visual_fx_to_keyframes(item,effect):
+        if bake_visual_fx_to_keyframes(item,effect,project=self.window.project):
             self.window.model_changed()
             self.window.statusBar().showMessage("Converted Visual FX to clip keyframes",3000)
             self.select(self.item_id)
@@ -837,10 +853,17 @@ class PropertiesPanel(QWidget):
                 toggle_preset(item,effect,value)
             else:effect[key]=value
             if key in {'horizontal','vertical'} and effect.get('linked',True):effect['horizontal']=effect['vertical']=value
+            if key in {'zoom_target','zoom_target_y','zoom_linked'} and effect.get('zoom_linked',True):
+                # Linked: the last edited box wins; turning the link on makes the height follow the width.
+                effect['zoom_target']=effect['zoom_target_y']=float(value if key!='zoom_linked' else effect.get('zoom_target',1.35))
         if primary.get('name')=='Gaussian Blur' and key in {'horizontal','vertical','linked'}:
             effects=[effect for _,effect in self.effect_targets()]
             self.blur_h.set_values([effect.get('horizontal',12) for effect in effects])
             self.blur_v.set_values([effect.get('vertical',12) for effect in effects])
+        if key in {'zoom_target','zoom_target_y','zoom_linked'}:
+            from .visual_fx import zoom_targets
+            pairs=[zoom_targets(effect) for _,effect in self.effect_targets()]
+            self.vfx_zoom_target.set_values([p[0] for p in pairs]); self.vfx_zoom_target_y.set_values([p[1] for p in pairs])
         if key=="enabled" and primary.get("name")=="Auto Duck":
             self.window.duck.setChecked(any(e.get("name")=="Auto Duck" and e.get("enabled",True) for item in self.window.project.timeline for e in item.effects))
         if key in ("start_time", "duration", "zoom_return", "zoom_hold_duration", "zoom_attack_duration", "show_timeline_overlay"):
@@ -883,6 +906,13 @@ class PropertiesPanel(QWidget):
         self.caption_header=QWidget(); header=QVBoxLayout(self.caption_header); header.setContentsMargins(0,0,0,0); root.addWidget(self.caption_header)
         times=QFormLayout(); self.caption_in=ValueRow(0,36000,0,.01,False); self.caption_out=ValueRow(0,36000,1,.01,False); times.addRow("In",self.caption_in); times.addRow("Out",self.caption_out); header.addLayout(times)
         self.caption_text=EmojiTextEdit(); self.caption_text.setFixedHeight(110); header.addWidget(self.caption_text)
+        self.caption_text.case_handler=self.toggle_captions_case
+        # The Track tab's own position, within reach while a caption is selected.
+        place=QFormLayout(); self.track_positions=[]
+        for axis,attr in (("X","position_x"),("Y","position_y")):
+            row=ValueRow(-4,5,.5,1); row.spin.drag_sensitivity=.5; row.spin.setDecimals(3); row.spin.setSingleStep(1)
+            row.edited.connect(lambda v,d,a=attr,r=row:self.edit_track_position(a,v/r.display_scale)); place.addRow("Position "+axis,row); self.track_positions.append((attr,row))
+        header.addLayout(place)
         self.customize=QCheckBox("Customize Caption"); header.addWidget(self.customize)
         self.caption_header.setFixedHeight(header.sizeHint().height())
         self.caption_text.textChanged.connect(self.edit_caption); self.caption_in.edited.connect(lambda v,d:self.edit_caption_time('start',v)); self.caption_out.edited.connect(lambda v,d:self.edit_caption_time('end',v)); self.customize.toggled.connect(self.customize_caption)
@@ -902,13 +932,12 @@ class PropertiesPanel(QWidget):
         self.caption_bottom_space=QWidget(); root.addWidget(self.caption_bottom_space,1)
         tabs.addTab(scroll(caption),"Caption")
         style=QWidget(); sr=QVBoxLayout(style); sr.setContentsMargins(0,0,0,0)
-        char=self.section(sr,"Character",lambda:self.reset_style_section("font","font_face","color","size","line_spacing","kerning","alignment"))
+        char=self.section(sr,"Character",lambda:self.reset_style_section("font","font_face","color","size","position_x","position_y","line_spacing","kerning","alignment"))
         self.style_combo(char,"Font","font",[]); self.style_combo(char,"Font Face","font_face",["Regular","Bold","Italic","Bold Italic"]); self.style_color(char,"Color","color")
-        for label,attr,lo,hi,default,step in [("Size","size",8,200,72,1),("Line Spacing","line_spacing",-50,100,0,1),("Kerning","kerning",-50,100,0,1)]:self.style_number(char,label,attr,lo,hi,default,step)
+        for label,attr,lo,hi,default,step in [("Size","size",8,200,72,1),("Position X","position_x",-4,5,.5,.001),("Position Y","position_y",-4,5,.78,.001),("Line Spacing","line_spacing",-50,100,0,1),("Kerning","kerning",-50,100,0,1)]:self.style_number(char,label,attr,lo,hi,default,step)
         self.style_combo(char,"Alignment","alignment",["Left","Center","Right","Justify"])
         stroke=self.section(sr,"Stroke",lambda:self.reset_style_section("outline","outline_width")); self.style_color(stroke,"Color","outline"); self.style_number(stroke,"Size","outline_width",0,30,7,1)
-        transform=self.section(sr,"Transform",lambda:self.reset_style_section("position_x","position_y","zoom_x","zoom_y","zoom_linked","opacity","anchor"))
-        self.style_number(transform,"Position X","position_x",-4,5,.5,.001); self.style_number(transform,"Position Y","position_y",-4,5,.78,.001)
+        transform=self.section(sr,"Transform",lambda:self.reset_style_section("zoom_x","zoom_y","zoom_linked","opacity","anchor"))
         self.style_number(transform,"Zoom X","zoom_x",.1,5,1,.01); self.style_number(transform,"Zoom Y","zoom_y",.1,5,1,.01)
         self.style_check(transform,"Link Zoom X / Y","zoom_linked")
         self.style_number(transform,"Opacity","opacity",0,100,100,.1); self.style_combo(transform,"Anchor","anchor",["Top","Center","Bottom"])
@@ -993,6 +1022,7 @@ class PropertiesPanel(QWidget):
     def build_title(self):
         panel=QWidget(); root=QVBoxLayout(panel); root.setContentsMargins(8,8,8,0); root.addWidget(QLabel("Rich Text"))
         self.title_text=EmojiTextEdit(); self.title_text.setPlaceholderText("Title text"); self.title_text.setMaximumHeight(120); self.title_text.textChanged.connect(self.edit_title); root.addWidget(self.title_text)
+        self.title_text.case_handler=self.toggle_titles_case
         self.headline_controls=QWidget(); headline_layout=QFormLayout(self.headline_controls); headline_layout.setContentsMargins(0,4,0,0)
         self.headline_color=QPushButton(); self.headline_color.setFixedSize(40,22); self.headline_color.clicked.connect(lambda:self.pick_color("color")); headline_layout.addRow("Color",self.headline_color)
         self.headline_size=ValueRow(8,500,72,1); self.headline_size.spin.setSuffix(" px"); self.headline_size.setToolTip("Font size. Text reflows within 90% of the canvas width."); self.headline_size.edited.connect(lambda v,d:self.edit_headline_size(v)); headline_layout.addRow("Size",self.headline_size)
@@ -1009,6 +1039,24 @@ class PropertiesPanel(QWidget):
         self.title_style_host=QWidget(); self.title_style_layout=QVBoxLayout(self.title_style_host); self.title_style_layout.setContentsMargins(0,0,0,0); root.addWidget(self.title_style_host,1)
         self.title_bottom_space=QWidget(); root.addWidget(self.title_bottom_space,1); self.title_bottom_space.hide(); return panel
 
+    @staticmethod
+    def is_clock(item):
+        return bool(item and item.role=='graphic' and item.title_style is not None and ('timer' in item.graphic_type.lower() or 'stopwatch' in item.graphic_type.lower()))
+    def style_page_rows(self,text):
+        """A clock is placed and sized by its own Transform section and has no words to reveal, so the text-only
+        rows of the shared style page (position, zoom, reveal animation) are hidden for it."""
+        for section in self.style_content.findChildren(InspectorSection):
+            if section.toggle.text() in ('Transform','Animation'):section.setVisible(text)
+        if not text and hasattr(self,'title_tts_section'):self.title_tts_section.setVisible(False)
+        for attr,row in self.style_bindings:
+            form=row.parentWidget().layout() if row.parentWidget() else None
+            if attr in {'position_x','position_y','line_spacing'} and isinstance(form,QFormLayout):form.setRowVisible(row,text)
+        for attr,widget in self.style_combos:
+            form=widget.parentWidget().layout() if widget.parentWidget() else None
+            if attr=='alignment' and isinstance(form,QFormLayout):form.setRowVisible(widget,text)
+    @staticmethod
+    def is_clock(item):
+        return bool(item and item.role=='graphic' and item.title_style is not None and ('timer' in item.graphic_type.lower() or 'stopwatch' in item.graphic_type.lower()))
     def relocate_style(self):
         # Custom caption controls belong to the Caption tab's ONE outer scroll
         # area. Restore the reusable inner scroller only for Track/Title pages.
@@ -1016,6 +1064,11 @@ class PropertiesPanel(QWidget):
             self.style_scroll.setWidget(self.style_content)
         self.style_scroll.show()
         title=self.window.project.item_by_id(self.item_id)
+        if self.is_clock(title):
+            # A Timer or Stopwatch shows the text-style page inside its own collapsible Font section.
+            self.style_scroll.takeWidget(); self.style_scroll.hide(); self.style_content.setEnabled(not self.window.project.track_states.get(title.track,{}).get('locked'))
+            self.clock_font_layout.addWidget(self.style_content); self.style_content.show(); self.style_page_rows(False); return
+        self.style_content.setEnabled(True); self.style_page_rows(True)
         if title and title.role=="title":
             self.style_scroll.setEnabled(not self.window.project.track_states.get(title.track,{}).get('locked'))
             headline=title.title_style.box_style=="headline"
@@ -1060,6 +1113,8 @@ class PropertiesPanel(QWidget):
     def style_targets(self,prepare=False):
         item=self.window.project.item_by_id(self.item_id)
         if item and item.role=='title':return [i.title_style for i in self.targets(False)]
+        if self.is_clock(item):return [item.title_style]
+        if self.is_clock(item):return [item.title_style]
         if prepare and self.window.project.track_states.get('subtitle_1',{}).get('locked'):return []
         if self.current_caption() and self.subtitle.currentIndex()==0:
             captions=self.caption_targets(include_locked=not prepare)
@@ -1071,6 +1126,7 @@ class PropertiesPanel(QWidget):
     def style_target(self):
         item=self.window.project.item_by_id(self.item_id)
         if item and item.role=="title":return item.title_style
+        if self.is_clock(item):return item.title_style
         caption=self.current_caption(); return caption.style if caption and self.subtitle.currentIndex()==0 and (caption.customize or caption.is_hook) else self.window.project.subtitle_style
     @edit_only
     def edit_style(self,attr,value):
@@ -1085,6 +1141,19 @@ class PropertiesPanel(QWidget):
             targets=self.caption_targets() if self.current_caption() and self.subtitle.currentIndex()==0 else [c for c in self.window.project.captions if not c.customize and not c.is_hook]
             mark_strong_words(targets)
         self.changed.emit()
+    @edit_only
+    def edit_track_position(self,attr,value):
+        if self.updating or self.window.project.track_states.get('subtitle_1',{}).get('locked'):return
+        self.window.flush_text_edit(); setattr(self.window.project.subtitle_style,attr,value); self.changed.emit()
+    def refresh_track_positions(self,caption,locked):
+        own=caption.customize or caption.is_hook
+        for attr,row in self.track_positions:
+            self.scale_position(attr,row); row.set_values([getattr(self.window.project.subtitle_style,attr)*row.display_scale])
+            row.setEnabled(not locked and not own)
+            row.setToolTip('This caption has its own position: use Position below.' if own else 'Moves every caption that is not customized. Same setting as in the Track tab.')
+    def scale_position(self,attr,row):
+        scale=self.window.project.settings.width if attr=="position_x" else self.window.project.settings.height
+        row.display_scale=scale; row.low=-4*scale; row.high=5*scale; row.default=(.5 if attr=="position_x" else .78)*scale; row.spin.setRange(row.low,row.high)
     def reset_style_section(self,*attrs):
         self.window.flush_text_edit(); defaults=CaptionStyle()
         for style in self.style_targets(True):
@@ -1111,7 +1180,7 @@ class PropertiesPanel(QWidget):
     def select_caption(self,id):
         self.transition_id=""
         if id!=self.caption_id:self.window.flush_text_edit()
-        self.caption_id=id; self.item_id=""; self.tabs.setTabEnabled(3,False); self.refresh_caption(); self.tabs.setCurrentIndex(0); self.video_stack.setCurrentIndex(1); self.relocate_style(); self.sync_inspector_template_cards()
+        self.caption_id=id; self.item_id=""; self._tab_enabled(3,False); self.refresh_caption(); self.tabs.setCurrentIndex(0); self.video_stack.setCurrentIndex(1); self.relocate_style(); self.sync_inspector_template_cards()
 
     def refresh_title(self):
         item=self.window.project.item_by_id(self.item_id)
@@ -1197,6 +1266,33 @@ class PropertiesPanel(QWidget):
         self.window.project.overwrite({i.id for i in self.targets(False)}); self.changed.emit()
 
     @edit_only
+    def _recase(self,texts,box,shown):
+        """UPPERCASE every text, or lowercase when all already are. Returns the new texts, or None for one text."""
+        if len(texts)<2:return None
+        lettered=[t for t in texts if any(c.isalpha() for c in t)]
+        lower=bool(lettered) and all(t.isupper() for t in lettered)
+        result=[t.lower() if lower else t.upper() for t in texts]
+        was=self.updating; self.updating=True
+        try:box.setPlainText(shown.lower() if lower else shown.upper())
+        finally:self.updating=was
+        return result
+
+    def toggle_titles_case(self):
+        items=[i for i in self.targets(False) if i.role=='title']
+        texts=self._recase([i.title_text for i in items],self.title_text,self.title_text.toPlainText())
+        if texts is None:return False
+        if self._title_tts_request and self._title_tts_request["item_id"]==self.item_id:self.cancel_title_tts()
+        for item,text in zip(items,texts):item.title_text=text
+        self.window.text_edited(); return True
+
+    def toggle_captions_case(self):
+        captions=self.caption_targets()
+        texts=self._recase([c.text for c in captions],self.caption_text,self.caption_text.toPlainText())
+        if texts is None:return False
+        from .caption_words import set_text
+        for caption,text in zip(captions,texts):set_text(caption,text)
+        self.window.text_edited(); return True
+
     def edit_title(self):
         if self.updating:return
         if self._title_tts_request and self._title_tts_request["item_id"]==self.item_id:
@@ -1443,16 +1539,14 @@ class PropertiesPanel(QWidget):
     def refresh_caption(self):
         c=self.current_caption()
         if not c:return
-        self.updating=True; count=len(self.caption_targets()); self.filename.setText(f'{count} subtitles selected' if count>1 else "Subtitle — "+c.text[:45]); self.tabs.setTabEnabled(0,True); self.tabs.setTabEnabled(1,False); self.tabs.setTabEnabled(2,False); self.tabs.setTabEnabled(3,False)
+        self.updating=True; count=len(self.caption_targets()); self.filename.setText(f'{count} subtitles selected' if count>1 else "Subtitle — "+c.text[:45]); self._tab_enabled(0,True); self._tab_enabled(1,False); self._tab_enabled(2,False); self._tab_enabled(3,False)
         if self.caption_text.toPlainText()!=c.text:self.caption_text.setPlainText(c.text); self.caption_text.moveCursor(QTextCursor.End)
         locked=self.window.project.track_states.get('subtitle_1',{}).get('locked',False)
         self.caption_text.setReadOnly(locked); self.caption_in.setEnabled(not locked); self.caption_out.setEnabled(not locked); self.customize.setEnabled(not locked)
         self.caption_in.set_values([c.start]); self.caption_out.set_values([c.end]); self.customize.setChecked(c.customize)
-        style=self.style_target()
+        style=self.style_target(); self.refresh_track_positions(c,locked)
         for attr,row in self.style_bindings:
-            if attr in {"position_x","position_y"}:
-                scale=self.window.project.settings.width if attr=="position_x" else self.window.project.settings.height
-                row.display_scale=scale; row.low=-4*scale; row.high=5*scale; row.default=(.5 if attr=="position_x" else .78)*scale; row.spin.setRange(row.low,row.high)
+            if attr in {"position_x","position_y"}:self.scale_position(attr,row)
             row.set_values([getattr(value,attr)*row.display_scale for value in self.style_targets()])
         for attr,widget in self.style_combos:
             if isinstance(widget,(QCheckBox,QToolButton)):widget.setChecked(getattr(style,attr))
@@ -1603,12 +1697,8 @@ class PropertiesPanel(QWidget):
             from .motion_presets import update
             item.graphic_data=update(item.graphic_data,{},item.in_point+new_dur*item.speed)
         item.duration = new_dur
-        kind = getattr(item, "graphic_type", "").lower()
-        if "timer" in kind:
-            data = getattr(item, "graphic_data", {})
-            if data.get("mode", "Countdown") == "Countdown":
-                data["duration"] = new_dur
-                self.gt_dur.set_values([new_dur])
+        from .graphics import is_clock, clock_total
+        if is_clock(item): self.gt_dur.set_values([clock_total(item)])
         self.changed.emit()
 
     @edit_only
@@ -1620,47 +1710,42 @@ class PropertiesPanel(QWidget):
         item.graphic_data=update(item.graphic_data,values); self.changed.emit(); self.refresh_graphic()
 
     @edit_only
-    def _timer_mode_changed(self, mode):
+    def edit_clock_total(self, seconds):
+        """Target Duration: the seconds counted. The item becomes that long at its present speed."""
         if self.updating: return
         item = self.window.project.item_by_id(self.item_id)
         if not item or item.role != "graphic": return
-        data = getattr(item, "graphic_data", {})
-        data["mode"] = mode
-        is_countdown = (mode == "Countdown")
-        if is_countdown:
-            data["duration"] = item.duration
-            self.gt_dur.set_values([item.duration])
-        self.gt_dur.setEnabled(is_countdown)
-        if hasattr(self, "tf_timer"):
-            self.tf_timer.setRowVisible(self.gt_dur, is_countdown)
+        item.duration = max(0.05, float(seconds) / max(.01, float(item.speed or 1.0)))
+        self.graphic_duration.set_values([item.duration])
         self.changed.emit()
 
-    @edit_only
-    def _timer_glow_toggled(self, checked):
-        if self.updating: return
-        item = self.window.project.item_by_id(self.item_id)
-        if not item or item.role != "graphic": return
-        data = getattr(item, "graphic_data", {})
-        data["glow_enabled"] = checked
-        if "glow_radius" not in data:
-            data["glow_radius"] = 12.0
-        if "glow_opacity" not in data:
-            data["glow_opacity"] = 55.0
-        if "glow_color" not in data:
-            data["glow_color"] = "#55ffff"
-        self.gt_glow_color.setEnabled(checked)
-        if hasattr(self, "tf_timer"):
-            self.tf_timer.setRowVisible(self.gt_glow_color, checked)
-        self.changed.emit()
+    def refresh_clock_font(self, style):
+        """Fill the shared text-style page with this clock's style (the page is the one titles use)."""
+        for attr, row in self.style_bindings:
+            if attr in {"position_x", "position_y"}: self.scale_position(attr, row)
+            row.set_values([getattr(style, attr) * row.display_scale])
+        for attr, widget in self.style_combos:
+            if isinstance(widget, (QCheckBox, QToolButton)): widget.setChecked(getattr(style, attr))
+            else: widget.setCurrentText(getattr(style, attr))
+        self.refresh_style_controls(style)
 
     @edit_only
     def edit_graphic_transform(self, attr, value):
         if self.updating: return
         item = self.window.project.item_by_id(self.item_id)
         if not item or item.role != "graphic": return
-        if attr=='scale' and item.transform.scale_y is None:
-            item.transform.scale_y=item.transform.effective_scale_y
-        setattr(item.transform, attr, float(value))
+        if attr in ('scale', 'scale_y'):
+            # Linked (the default): both sides resize together and keep their ratio, as in Transform > Zoom.
+            tx = item.transform; x = tx.scale; y = tx.effective_scale_y; value = max(.01, float(value))
+            if tx.scale_linked:
+                factor = value / max(.0001, x if attr == 'scale' else y); tx.scale = x * factor; tx.scale_y = y * factor
+            else:
+                tx.scale_y = y; setattr(tx, attr, value)
+            self.updating = True; self.gtr_scale.set_values([tx.scale]); self.gtr_scale_y.set_values([tx.effective_scale_y]); self.updating = False
+        elif attr == 'scale_linked':
+            item.transform.scale_linked = bool(value)
+        else:
+            setattr(item.transform, attr, float(value))
         self.changed.emit()
 
     @edit_only
@@ -1669,19 +1754,21 @@ class PropertiesPanel(QWidget):
         item = self.window.project.item_by_id(self.item_id)
         if not item or item.role != "graphic": return
         dim = self.window.project.settings.width if axis == "x" else self.window.project.settings.height
-        setattr(item.transform, axis, 0.5 + float(pixel_val) / max(1.0, float(dim)))
+        from .watermark import position
+        setattr(position(self.window.project, item), axis, 0.5 + float(pixel_val) / max(1.0, float(dim)))
         self.changed.emit()
 
     @edit_only
     def reset_graphic_transform(self):
         item = self.window.project.item_by_id(self.item_id)
         if not item or item.role != "graphic": return
+        from .watermark import OPACITY, is_watermark
         item.transform.x = 0.5
         item.transform.y = 0.5
         item.transform.scale = 1.0
         item.transform.scale_y = None
         item.transform.rotation = 0.0
-        item.opacity = 100.0
+        item.opacity = OPACITY if is_watermark(item) else 100.0
         item.fade_in = 0.0
         item.fade_out = 0.0
         self.changed.emit()
@@ -1788,34 +1875,22 @@ class PropertiesPanel(QWidget):
         self.grec_fill_op.edited.connect(lambda v, d: self.edit_graphic_prop("fill_opacity", v)); rf.addRow("Fill Opacity", self.grec_fill_op)
         self.sec_rectangle = InspectorSection("Rectangle Properties", rec_body); root.addWidget(self.sec_rectangle)
 
-        # Timer
+        # Timer and Stopwatch: what it counts, then the same text settings a title has
         timer_body = QWidget()
         self.tf_timer = QFormLayout(timer_body); self.tf_timer.setContentsMargins(0, 4, 0, 4)
-        self.gt_mode = SafeComboBox(); self.gt_mode.addItems(["Countdown", "Stopwatch"])
-        self.gt_mode.currentTextChanged.connect(self._timer_mode_changed); self.tf_timer.addRow("Type", self.gt_mode)
         self.gt_dur = ValueRow(0.1, 3600, 10, 0.1, True); self.gt_dur.spin.setSuffix(" s"); self.gt_dur.spin.setMaximum(86400)
-        self.gt_dur.edited.connect(lambda v, d: self.edit_graphic_prop("duration", v)); self.tf_timer.addRow("Target Duration", self.gt_dur)
-        self.gt_fmt = SafeComboBox(); self.gt_fmt.addItems(["MM:SS", "SS", "MM:SS.ms", "SS.ms"])
+        self.gt_dur.setToolTip("The seconds counted. Changing the item's speed keeps this and makes the clock run faster or slower; trimming the item changes it.")
+        self.gt_dur.edited.connect(lambda v, d: self.edit_clock_total(v)); self.tf_timer.addRow("Target Duration", self.gt_dur)
+        self.gt_fmt = SafeComboBox(); self.gt_fmt.addItems(["MM:SS", "SS", "MM:SS.ms"])
         self.gt_fmt.currentTextChanged.connect(lambda v: self.edit_graphic_prop("format", v)); self.tf_timer.addRow("Format", self.gt_fmt)
         from .caption_fonts import CaptionFontCombo
-        self.gt_font = CaptionFontCombo(); self.gt_font.currentTextChanged.connect(lambda v: self.edit_graphic_prop("font", v)); self.tf_timer.addRow("Font", self.gt_font)
-        self.gt_size = ValueRow(16, 240, 72, 2, True); self.gt_size.spin.setSuffix(" px")
-        self.gt_size.edited.connect(lambda v, d: self.edit_graphic_prop("font_size", v)); self.tf_timer.addRow("Font Size", self.gt_size)
-        self.gt_color = color_btn("color", "#ffffff"); self.tf_timer.addRow("Digit Color", self.gt_color)
-        self.gt_glow_enable = QCheckBox("Font Glow")
-        self.gt_glow_enable.toggled.connect(self._timer_glow_toggled); self.tf_timer.addRow("", self.gt_glow_enable)
-        self.gt_glow_color = color_btn("glow_color", "#55ffff"); self.tf_timer.addRow("Glow Color", self.gt_glow_color)
-        self.gt_bg_enable = QCheckBox("Card Background")
-        self.gt_bg_enable.toggled.connect(lambda v: self.edit_graphic_prop("bg_enabled", v)); self.tf_timer.addRow("", self.gt_bg_enable)
-        self.gt_bg_color = color_btn("bg_color", "#15181f"); self.tf_timer.addRow("Card Color", self.gt_bg_color)
-        self.gt_bg_op = ValueRow(0, 100, 88, 1, True); self.gt_bg_op.spin.setSuffix(" %")
-        self.gt_bg_op.edited.connect(lambda v, d: self.edit_graphic_prop("bg_opacity", v)); self.tf_timer.addRow("Card Opacity", self.gt_bg_op)
-        self.gt_border_col = color_btn("border_color", "#3d8cff"); self.tf_timer.addRow("Border Color", self.gt_border_col)
-        self.gt_border_w = ValueRow(0, 20, 2.5, 0.5, True); self.gt_border_w.spin.setSuffix(" px")
-        self.gt_border_w.edited.connect(lambda v, d: self.edit_graphic_prop("border_width", v)); self.tf_timer.addRow("Border Width", self.gt_border_w)
-        self.gt_cr = ValueRow(0, 60, 20, 1, True); self.gt_cr.spin.setSuffix(" px")
-        self.gt_cr.edited.connect(lambda v, d: self.edit_graphic_prop("corner_radius", v)); self.tf_timer.addRow("Card Radius", self.gt_cr)
-        self.sec_timer = InspectorSection("Timer & Stopwatch", timer_body); root.addWidget(self.sec_timer)
+        self.sec_timer = InspectorSection("Timer", timer_body); root.addWidget(self.sec_timer)
+        # One Font section that holds every text setting: its groups sit inside it, indented behind a rule,
+        # so they read as parts of Font and close with it.
+        font_body = QWidget(); font_row = QHBoxLayout(font_body); font_row.setContentsMargins(10, 2, 0, 6); font_row.setSpacing(8)
+        font_rule = QFrame(); font_rule.setFrameShape(QFrame.VLine); font_rule.setFrameShadow(QFrame.Plain); font_rule.setObjectName("clockFontRule"); font_rule.setFixedWidth(2); set_ui_style(font_rule, "QFrame#clockFontRule {background:@border; border:none;}"); font_row.addWidget(font_rule)
+        font_inner = QWidget(); self.clock_font_layout = QVBoxLayout(font_inner); self.clock_font_layout.setContentsMargins(0, 0, 0, 0); font_row.addWidget(font_inner, 1)
+        self.sec_clock_font = InspectorSection("Font", font_body, expanded=False); root.addWidget(self.sec_clock_font)
 
         # Speech Bubble / Quote Card
         sp_body = QWidget()
@@ -1864,6 +1939,9 @@ class PropertiesPanel(QWidget):
         self.gbd_pulse = QCheckBox("Pulse Animation"); self.gbd_pulse.toggled.connect(lambda v: self.edit_graphic_prop("pulse", v)); bdf.addRow("", self.gbd_pulse)
         self.sec_badge = InspectorSection("Callout Badge Properties", bd_body); root.addWidget(self.sec_badge)
 
+        from .watermark_ui import WatermarkControls
+        self.watermark = WatermarkControls(self, ValueRow, color_btn); root.addWidget(self.watermark.section)
+
         # Transform & Animation
         tr_body = QWidget()
         trf = QFormLayout(tr_body); trf.setContentsMargins(0, 4, 0, 4)
@@ -1871,9 +1949,14 @@ class PropertiesPanel(QWidget):
         self.gtr_x.edited.connect(lambda v, d: self.edit_graphic_transform_pos("x", v)); trf.addRow("Position X", self.gtr_x)
         self.gtr_y = ValueRow(-1920, 1920, 0, 1, True); self.gtr_y.spin.setSuffix(" px")
         self.gtr_y.edited.connect(lambda v, d: self.edit_graphic_transform_pos("y", v)); trf.addRow("Position Y", self.gtr_y)
-        self.gtr_scale = ValueRow(0.1, 5.0, 1.0, 0.05, True)
-        self.gtr_scale.edited.connect(lambda v, d: self.edit_graphic_transform("scale", v)); trf.addRow("Scale X", self.gtr_scale)
-        self.gtr_scale_y = ValueRow(0.1, 5.0, 1.0, 0.05, True)
+        self.gtr_scale = ValueRow(0.05, 10.0, 1.0, 0.05, True)
+        self.gtr_scale.edited.connect(lambda v, d: self.edit_graphic_transform("scale", v))
+        self.gtr_link = QToolButton(); self.gtr_link.setCheckable(True); self.gtr_link.setChecked(True); self.gtr_link.setIcon(lucide_icon("link"))
+        self.gtr_link.setToolTip("Link Scale X and Y so the graphic resizes as one. Unlink to stretch only the width or only the height."); self.gtr_link.setAccessibleName("Link Scale X and Y")
+        self.gtr_link.toggled.connect(lambda v: self.edit_graphic_transform("scale_linked", v))
+        scale_x_row = QWidget(); scale_x_line = QHBoxLayout(scale_x_row); scale_x_line.setContentsMargins(0, 0, 0, 0); scale_x_line.setSpacing(4)
+        scale_x_line.addWidget(self.gtr_scale, 1); scale_x_line.addWidget(self.gtr_link); trf.addRow("Scale X", scale_x_row)
+        self.gtr_scale_y = ValueRow(0.05, 10.0, 1.0, 0.05, True)
         self.gtr_scale_y.edited.connect(lambda v, d: self.edit_graphic_transform("scale_y", v)); trf.addRow("Scale Y", self.gtr_scale_y)
         self.gtr_rot = ValueRow(-180, 180, 0, 1, True); self.gtr_rot.spin.setSuffix(" °")
         self.gtr_rot.edited.connect(lambda v, d: self.edit_graphic_transform("rotation", v)); trf.addRow("Rotation", self.gtr_rot)
@@ -1895,7 +1978,6 @@ class PropertiesPanel(QWidget):
         self.updating = True
         kind = getattr(item, "graphic_type", "circle").lower()
         data = getattr(item, "graphic_data", {}) or {}
-        p_settings = self.window.project.settings
 
         self.graphic_type_badge.setText(item.graphic_type or "Graphic")
         self.graphic_duration.set_values([item.duration])
@@ -1907,10 +1989,12 @@ class PropertiesPanel(QWidget):
         self.sec_arrow.setVisible("arrow" in kind)
         self.sec_square.setVisible("square" in kind)
         self.sec_rectangle.setVisible("rectangle" in kind)
-        self.sec_timer.setVisible("timer" in kind)
+        clock = "timer" in kind or "stopwatch" in kind
+        self.sec_timer.setVisible(clock); self.sec_clock_font.setVisible(clock)
         self.sec_speech.setVisible("speech" in kind or "quote" in kind)
         self.sec_progress.setVisible("progress" in kind)
         self.sec_badge.setVisible("badge" in kind or "callout" in kind)
+        self.watermark.section.setVisible("watermark" in kind)
 
         if "circle" in kind:
             self.update_btn_color(self.gc_color, data.get("color", "#00e5ff"))
@@ -1944,40 +2028,12 @@ class PropertiesPanel(QWidget):
             self.grec_fill_enable.setChecked(bool(data.get("fill_enabled", False)))
             self.update_btn_color(self.grec_fill_color, data.get("fill_color", "#00e5ff"))
             self.grec_fill_op.set_values([float(data.get("fill_opacity", 25.0))])
-        elif "timer" in kind:
-            mode = data.get("mode", "Countdown")
-            is_countdown = (mode == "Countdown")
-            if is_countdown:
-                if "duration" not in data or data.get("duration") != item.duration:
-                    data["duration"] = item.duration
-                self.gt_dur.set_values([float(data["duration"])])
-            else:
-                self.gt_dur.set_values([float(data.get("duration", 10.0))])
-
-            self.gt_mode.setCurrentText(mode)
-            self.gt_dur.setEnabled(is_countdown)
-            if hasattr(self, "tf_timer"):
-                self.tf_timer.setRowVisible(self.gt_dur, is_countdown)
-
+        elif clock:
+            from .graphics import clock_total
+            self.sec_timer.toggle.setText("Stopwatch" if "stopwatch" in kind else "Timer")
+            self.gt_dur.set_values([clock_total(item)])
             self.gt_fmt.setCurrentText(data.get("format", "MM:SS"))
-            self.gt_font.setCurrentText(data.get("font", "Arial"))
-            self.gt_size.set_values([float(data.get("font_size", 72.0))])
-            self.update_btn_color(self.gt_color, data.get("color", "#ffffff"))
-
-            # Glow
-            glow_en = bool(data.get("glow_enabled", False))
-            self.gt_glow_enable.setChecked(glow_en)
-            self.update_btn_color(self.gt_glow_color, data.get("glow_color", "#55ffff"))
-            self.gt_glow_color.setEnabled(glow_en)
-            if hasattr(self, "tf_timer"):
-                self.tf_timer.setRowVisible(self.gt_glow_color, glow_en)
-
-            self.gt_bg_enable.setChecked(bool(data.get("bg_enabled", True)))
-            self.update_btn_color(self.gt_bg_color, data.get("bg_color", "#15181f"))
-            self.gt_bg_op.set_values([float(data.get("bg_opacity", 88.0))])
-            self.update_btn_color(self.gt_border_col, data.get("border_color", "#3d8cff"))
-            self.gt_border_w.set_values([float(data.get("border_width", 2.5))])
-            self.gt_cr.set_values([float(data.get("corner_radius", 20.0))])
+            self.refresh_clock_font(item.title_style)
         elif "speech" in kind or "quote" in kind:
             if self.gsp_text.toPlainText() != data.get("text", ""):
                 self.gsp_text.blockSignals(True)
@@ -2008,19 +2064,26 @@ class PropertiesPanel(QWidget):
             self.gbd_fsize.set_values([float(data.get("font_size", 48.0))])
             self.gbd_cr.set_values([float(data.get("corner_radius", 24.0))])
             self.gbd_pulse.setChecked(bool(data.get("pulse", True)))
+        elif "watermark" in kind:
+            self.watermark.refresh(item)
 
-        px = (item.transform.x - 0.5) * p_settings.width
-        py = (item.transform.y - 0.5) * p_settings.height
-        self.gtr_x.set_values([px])
-        self.gtr_y.set_values([py])
+        self.refresh_graphic_position(item)
         self.gtr_scale.set_values([item.transform.scale])
         self.gtr_scale_y.set_values([item.transform.effective_scale_y])
+        self.gtr_link.setChecked(bool(item.transform.scale_linked))
         self.gtr_rot.set_values([item.transform.rotation])
         self.gtr_opacity.set_values([item.opacity])
         self.gtr_fadein.set_values([item.fade_in])
         self.gtr_fadeout.set_values([item.fade_out])
 
         self.updating = False
+
+    def refresh_graphic_position(self, item):
+        from .watermark import position
+        settings = self.window.project.settings
+        place = position(self.window.project, item)
+        self.gtr_x.set_values([(place.x - 0.5) * settings.width])
+        self.gtr_y.set_values([(place.y - 0.5) * settings.height])
 
     def select_transition(self, transition_id: str):
         if hasattr(self.window, "flush_text_edit"):
@@ -2039,7 +2102,7 @@ class PropertiesPanel(QWidget):
         self.filename.setText(f"Transition — {trans.name}")
         self.video_stack.setCurrentIndex(4)
         for index in range(4):
-            self.tabs.setTabEnabled(index, index == 0)
+            self._tab_enabled(index, index == 0)
         self.tabs.setCurrentIndex(0)
         self.updating = False
         self.refresh_transition(trans)
@@ -2191,11 +2254,12 @@ class PropertiesPanel(QWidget):
         self.trans_easing.setCurrentText(props.get("easing", "Ease In-Out"))
 
         name = trans.name
+        # Only rows the renderers read (animated_transitions.classic_values); a Wipe or Push named after its direction has no Direction row.
         has_color = "Color" in name or "Flash" in name or "Black" in name
         has_blur = "Blur" in name
         has_feather = "Wipe" in name
-        has_dir = "Wipe" in name or "Push" in name or "Slide" in name or "Whip" in name
-        has_motion = "Push" in name or "Whoosh" in name or "Slide" in name
+        has_dir = name in ("Split Wipe", "Slide In", "Slide Out", "Whip Pan Transition")
+        has_motion = "Push" in name or "Whoosh" in name
         has_zoom = "Zoom" in name or "Whoosh" in name
         has_glitch = "Glitch" in name
         has_rgb = "RGB" in name
@@ -2236,7 +2300,7 @@ class PropertiesPanel(QWidget):
 
         self.tf_trans_param.setRowVisible(self.trans_direction, has_dir)
         if has_dir:
-            self.trans_direction.setCurrentText(props.get("direction", "Left"))
+            self.trans_direction.setCurrentText(props.get("direction", "Horizontal" if name == "Split Wipe" else "Left"))
 
         self.tf_trans_param.setRowVisible(self.trans_motion_blur, has_motion)
         if has_motion:

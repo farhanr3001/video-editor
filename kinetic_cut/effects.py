@@ -15,31 +15,31 @@ from .creative_effects import NAMES as CREATIVE_NAMES, DESCRIPTIONS as CREATIVE_
 from .finishing_effects import CATEGORIES as FINISHING_CATEGORIES
 from .speed_presets import NAMES as SPEED_NAMES, DESCRIPTIONS as SPEED_DESCRIPTIONS
 
+from .face_filters import LIBRARY as FACE_LIBRARY, DESCRIPTIONS as FACE_DESCRIPTIONS
 CATALOG = {
     "Visual FX": VISUAL_FX_NAMES,
     "Video Transitions": TRANSITION_NAMES,
     "Open FX / Blur": ["Gaussian Blur", *FINISHING_CATEGORIES["Blur & Focus"]],
     "Transform": ["Circle Facecam"],
     "Tracking": ["Object Tracking"],
-    "Quality Enhancer": ["AI Enhance"],
     "Keying": ["Chroma Key", "Green Screen"],
     "Person / Background": ["Remove Person Background"],
-    "Face Filters": ["Big Eyes", "Big Nose", "Big Lips", "Face Twist", "Custom Face", "Puppy Ears & Nose", "Cat Ears & Whiskers", "AR Plague Mask", "AR Pixel Glasses"],
+    "Face Filters": list(FACE_LIBRARY),
     "Light & Color": list(CREATIVE_NAMES[:6]),
     **{group:names for group,names in FINISHING_CATEGORIES.items() if group != "Blur & Focus"},
     "Time & Speed": list(SPEED_NAMES),
     "Colour": ["Black & White", "Light Boost", "Cinematic Contrast", "Warm Tone", "Cool Tone", "Sepia", "Channel Swap"],
     "Titles": ["Text", "Headline"],
     "Audio": [*VOICE_NAMES, "Noise Clean", "Voice Clarity", "Low Cut", "Auto Duck", "Fade In / Out", "Cut curse words", "Remove Silence", "Vocal Only"],
-    "Graphics": ["Attach Image", "Motion Composition", *PRESETS, "Circle", "Pointing Arrow", "Square", "Rectangle", "Timer / Countdown", "Speech Bubble / Quote Card", "Progress Bar", "Callout Badge"],
+    "Graphics": ["Attach Image", "Motion Composition", *PRESETS, "Circle", "Pointing Arrow", "Square", "Rectangle", "Timer / Countdown", "Stopwatch", "Speech Bubble / Quote Card", "Progress Bar", "Callout Badge", "Roaming Watermark"],
 }
 # Browser-only grouping: keep the established Face Filters catalog and effect
 # names intact so saved projects, drag/drop, and automation remain compatible.
 FACE_FILTER_SUBSECTIONS = {
-    "Face shape & colour": ("Custom Face", "Big Eyes", "Big Nose", "Big Lips", "Face Twist"),
-    "Animal filters": ("Puppy Ears & Nose", "Cat Ears & Whiskers"),
-    "Glasses": ("AR Pixel Glasses",),
-    "Masks": ("AR Plague Mask",),
+    "Face shape": ("Custom Face", "Big Eyes", "Big Nose", "Big Lips", "Slim Face", "Tiny Face", "Big Head", "Alien", "Face Twist"),
+    "Make-up": ("Lipstick", "Blush"),
+    "Glasses": ("Pixel Glasses",),
+    "3D models": ("Aviator Sunglasses", "Gold Crown"),
 }
 TITLES = set(CATALOG["Titles"])
 # Added to a clip like any other effect; every other Graphics entry is a timeline item.
@@ -48,14 +48,10 @@ GRAPHICS = set(CATALOG["Graphics"]) - {"Attach Image"}
 EFFECT_ICONS = {
     **{name:"sparkles" for name in CREATIVE_NAMES},
     **{name:"timer" for name in SPEED_NAMES},
-    "AI Enhance": "sparkles",
     **{name:'layers' for name in PRESETS},
     "Object Tracking": "crosshair",
-    "Puppy Ears & Nose": "smile",
-    "Cat Ears & Whiskers": "smile",
-    "AR Plague Mask": "smile",
     "AR Pixel Glasses": "smile",
-    "Custom Face": "smile",
+    **{name:"smile" for name in FACE_LIBRARY},
     # Graphics
     "Attach Image": "image-plus",
     "Motion Composition": "layers",
@@ -64,9 +60,11 @@ EFFECT_ICONS = {
     "Square": "square",
     "Rectangle": "rectangle-horizontal",
     "Timer / Countdown": "timer",
+    "Stopwatch": "timer",
     "Speech Bubble / Quote Card": "message-square",
     "Progress Bar": "progress-bar",
     "Callout Badge": "badge-alert",
+    "Roaming Watermark": "move",
     # Zooms
     "Punch Zoom": "zoom-in",
     "Smooth Zoom": "zoom-in",
@@ -120,7 +118,6 @@ ADJUSTABLE = set(MATRICES) | {"Voice Clarity", "Low Cut"} | set(VOICE_NAMES)
 DESCRIPTIONS = {
     **CREATIVE_DESCRIPTIONS,
     **SPEED_DESCRIPTIONS,
-    "AI Enhance": "Optional local temporal video restoration. Prepare enhanced frames in the background; preserve crop, placement and audio. Model downloads always require confirmation.",
     **{name:info['description'] for name,info in PRESETS.items()},
     **VOICE_DESCRIPTIONS,
     "Attach Image": "Pin a picture, such as a logo, to a clip. It follows the clip's bottom line through zooms and moves, keeps its own size and never leaves the frame. The last picture is reused.",
@@ -171,21 +168,18 @@ DESCRIPTIONS = {
     "Pointing Arrow": "A crisp pointing arrow graphic. Direct viewer attention with customizable direction, length, head size, and color.",
     "Square": "A clean square shape overlay with adjustable border thickness, rounded corners, and fill.",
     "Rectangle": "A versatile rectangle box overlay. Great for framing, highlights, or backdrop cards.",
-    "Timer / Countdown": "An animated timer or stopwatch overlay (default 10s). Supports countdown or count-up, custom font, colors, and background card.",
+    "Timer / Countdown": "Counts down to zero (10 s by default). Trim the item to change the seconds counted; change its speed to make the same seconds run faster or slower. Full text settings: font, stroke, shadow, glow, box.",
+    "Stopwatch": "Counts up from zero. Trim the item to change how far it counts; change its speed to make it run faster or slower. Full text settings: font, stroke, shadow, glow, box.",
     "Speech Bubble / Quote Card": "An editable quote card or speech bubble callout with customizable tail pointer, colors, and text.",
     "Progress Bar": "A modern video duration progress indicator for short-form clips.",
     "Callout Badge": "A bold, punchy pill badge overlay for 'Wait for it', 'Part 2', or key moments.",
+    "Roaming Watermark": "A small, faint name over the whole video. It changes place only on your existing cuts, with no animation. Set the text, size, opacity and number of places, or shuffle them.",
     # Legacy & Other Effects
     "Remove Person Background": "Optional local person segmentation on the current crop. Analyse once; changing the crop requires Re-analyse. Hair and motion edges may need review.",
-    "Party Hat": "A colourful hat tracked to the face in the current crop. Hidden when a face is not detected. Requires optional local analysis.",
-    "Face Mask": "A stylised mask tracked over the lower face. Hidden when tracking is lost. Requires optional local analysis.",
     "Big Eyes": "Gently magnify the tracked eyes. Hidden when tracking is lost. Requires optional local analysis.",
     "Big Nose": "Magnify the tracked nose with a smoothly blended distortion. Uses the existing optional face analysis.",
     "Big Lips": "Enlarge the mouth with an oval, face-aligned distortion. Hidden when no face is detected.",
     "Face Twist": "Twist the centre of the tracked face, smoothly blending back into the original image at its edges.",
-    "Puppy Ears & Nose": "Textured puppy ears and muzzle follow tracked face pose, roll and size; forehead occlusion adds depth. Requires fresh local face analysis.",
-    "Cat Ears & Whiskers": "Textured cat ears and whiskers follow tracked face pose, roll and size; forehead occlusion adds depth. Requires fresh local face analysis.",
-    "AR Plague Mask": "A textured 3D plague mask and hat follow face yaw, pitch, size and roll. Locally rendered model views make the side of the beak visible on head turns. Requires local face analysis.",
     "AR Pixel Glasses": "3D pixel glasses follow face yaw, pitch, size and roll; their modeled frame and arms are visible as the head turns. Requires local face analysis.",
     "Custom Face": "Locally track this clip's facial mesh, then adjust face, eyes, nose and mouth in a clip-only preview. Optional skin tint preserves source texture. Customize again in this inspector; Cancel keeps the clip unchanged.",
     "Vocal Only": "Optional local download on first use. Separate vocals from this audio clip, save it and replace the timeline audio, for one clip or every clip cut from the same audio. Runs on an NVIDIA graphics card through the AI Enhance (CUDA) component. Source video and original files stay unchanged.",
@@ -217,7 +211,6 @@ CATEGORY_STYLE = {
     "Time & Speed": ("timer", "#88b8d1"),
     **{name:("sliders-horizontal", "#89b0cd") for name in FINISHING_CATEGORIES},
     "Light & Color": ("palette", "#d8ad78"),
-    "Quality Enhancer": ("sparkles", "#7eafdc"),
     "Visual FX": ("camera", "#8ba2bd"),
     "Video Transitions": ("sparkles", "#5ec2f8"),
     "Graphics": ("shapes", "#62d0ff"),
@@ -233,6 +226,9 @@ CATEGORY_STYLE = {
 }
 
 
+# Tracked face filters describe themselves (kinetic_cut/face_filters.py); they replace the older texts of the same names.
+DESCRIPTIONS.update({name:text+" Tracked and drawn on the graphics card; play and scrub it in the viewer." for name,text in FACE_DESCRIPTIONS.items()})
+
 def compatible(name, item, project):
     if not item or name in TITLES or name in GRAPHICS or name in TRANSITION_SET or project.track_states.get(item.track, {}).get("locked", False):
         return False
@@ -245,9 +241,6 @@ def compatible(name, item, project):
     if name=='Attach Image':
         media=project.media_by_id(item.media_id)
         return bool(media and media.kind in {'video','image'} and item.track in project.video_tracks and item.role not in {'title','graphic'})
-    if name=='AI Enhance':
-        media=project.media_by_id(item.media_id)
-        return bool(media and media.kind=='video' and item.track in project.video_tracks and item.role not in {'title','graphic'})
     if name in VISUAL_FX_SET:
         return item.track in project.video_tracks and item.role not in {"title", "graphic"}
     if name in CATALOG['Person / Background']+CATALOG['Face Filters'] and item.role=='background':return False

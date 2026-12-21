@@ -160,11 +160,12 @@ class ClipInput(C.Structure):
 
 
 class ClipProxy:
-    def __init__(self):self.values={};self.visible=False;self.z=0
-    def setProperty(self,key,value):self.values[key]=value
+    def __init__(self):self.values={};self.visible=False;self.z=0;self.record=None
+    def setProperty(self,key,value):
+        self.values[key]=value;self.record=None  # The packed copy for the graphics card is stale.
     def setVisible(self,value):self.visible=value
     def setZ(self,value):self.z=value
-    def deleteLater(self):self.values.clear()
+    def deleteLater(self):self.values.clear();self.record=None
 
 
 class NativeClips:
@@ -188,11 +189,15 @@ class NativeClips:
     def publish(self,proxies):
         from PySide6.QtCore import QUrl
         from PySide6.QtGui import QColor
-        records=[];strings=[]
+        # Each clip keeps its packed record until one of its values changes, so a
+        # hover or a selection re-packs one or two clips instead of every clip on screen.
+        records=[]
         for proxy in sorted((v for v in proxies if v.visible),key=lambda v:v.z):
-            v=proxy.values
-            flags=sum(bit for bit,name in ((1,'audio'),(2,'selected'),(4,'hovered'),(8,'ghost'),(32,'retime'),(64,'linked'),(128,'hasEffects'),(256,'caption'),(1024,'textItem')) if v.get(name))
-            if v.get('effectLabel'):flags|=512
-            name=str(v.get('label','')).encode('utf-8');path=QUrl(v.get('thumbnail','')).toLocalFile().encode('utf-8');strings.extend((name,path))
-            records.append(ClipInput(v.get('startTime',0),v.get('duration',1),v.get('laneY',0),v.get('laneHeight',60),v.get('sectionTop',0),v.get('sectionBottom',1000),v.get('sourceIn',0),v.get('sourceSpeed',1),v.get('gain',1),v.get('fadeIn',0),v.get('fadeOut',0),v.get('thumbnailAspect',16/9),hash(v.get('waveform',''))&0xffffffffffffffff,v.get('waveCount',0),v.get('waveResolution',.001),QColor(v.get('color','#3c6c90')).rgba(),flags,name,path))
+            if proxy.record is None:
+                v=proxy.values
+                flags=sum(bit for bit,name in ((1,'audio'),(2,'selected'),(4,'hovered'),(8,'ghost'),(32,'retime'),(64,'linked'),(128,'hasEffects'),(256,'caption'),(1024,'textItem')) if v.get(name))
+                if v.get('effectLabel'):flags|=512
+                name=str(v.get('label','')).encode('utf-8');path=QUrl(v.get('thumbnail','')).toLocalFile().encode('utf-8')
+                proxy.record=(ClipInput(v.get('startTime',0),v.get('duration',1),v.get('laneY',0),v.get('laneHeight',60),v.get('sectionTop',0),v.get('sectionBottom',1000),v.get('sourceIn',0),v.get('sourceSpeed',1),v.get('gain',1),v.get('fadeIn',0),v.get('fadeOut',0),v.get('thumbnailAspect',16/9),hash(v.get('waveform',''))&0xffffffffffffffff,v.get('waveCount',0),v.get('waveResolution',.001),QColor(v.get('color','#3c6c90')).rgba(),flags,name,path),name,path)  # the text bytes live as long as the record
+            records.append(proxy.record[0])
         self.count=len(records);array=(ClipInput*len(records))(*records);LIB.kc_clips_set(self.handle,array,len(records))

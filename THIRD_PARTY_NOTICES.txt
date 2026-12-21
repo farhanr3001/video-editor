@@ -93,23 +93,7 @@ and model cards for intended uses and limitations:
 - https://developers.google.com/edge/mediapipe/solutions/vision/face_landmarker
 - https://developers.google.com/edge/mediapipe/solutions/vision/image_segmenter
 
-The hat and mask graphics are drawn by Kinetic Cut code, with no third-party
-filter artwork. MediaPipe and these model files are not included in the EXE.
-
-## 3D/AR face-filter models
-
-`assets/face_filters/ar-plague/source.glb` and its locally rendered pose views
-are based on **Plague master - Instagram AR face filter** by Tombolaso:
-https://sketchfab.com/3d-models/plague-master-instagram-ar-face-filter-b0e6394b0d4f471385836143444a1a8a
-The model is CC BY 4.0. Its original license notice is retained at
-`assets/face_filters/ar-plague/license.txt`. Kinetic Cut removes the model's
-preview backdrop cube and renders transparent angle views for its AR effect.
-
-`assets/face_filters/ar-pixel-glasses/source.glb` is supplied by the app owner
-for this private build. Its source and redistribution terms have not been
-established. On 3 October 2026 the owner explicitly authorized retaining these
-assets for their personal device-transfer build and continuing publication.
-This records that instruction; it does not establish a third-party license.
+MediaPipe and these model files are not included in the EXE.
 
 ## Owner-supplied caption fonts
 
@@ -121,21 +105,6 @@ Owner font binaries are excluded from source history; existing available notices
 remain in the installer.
 yt-dlp (bundled media downloader): https://github.com/yt-dlp/yt-dlp
 License: Unlicense; license text: https://github.com/yt-dlp/yt-dlp/blob/master/LICENSE
-
-Legacy AI Enhance compatibility network: adapted from OpenMMLab MMagic RealBasicVSR / BasicVSR.
-Copyright (c) OpenMMLab. Apache-2.0; full text: assets/licenses/AI-Enhance-Apache-2.0.txt.
-Modifications: standalone inference dependencies, bounded tiled windows and equivalent
-DirectML bilinear feature warping. Official conservative non-adversarial checkpoint
-is downloaded only on explicit request; architecture: https://github.com/open-mmlab/mmagic
-
-AI Enhance compact network: adapted from Real-ESRGAN SRVGGNetCompact.
-Copyright (c) 2021 Xintao Wang. BSD-3-Clause; full text:
-assets/licenses/AI-Enhance-BSD-3-Clause.txt.
-Source: https://github.com/xinntao/Real-ESRGAN/blob/master/realesrgan/archs/srvgg_arch.py
-Modifications: standalone architecture without BasicSR registration; bounded inference,
-small-crop whole-frame execution, motion-checked finishing and GPU duty scheduling.
-Official compact general/weak-denoise weights are optional explicit downloads.
-
 
 ## Native GPU export interface
 
@@ -155,3 +124,21 @@ Revision a19f851b3d42865797e410752b4c570c871e4825, model_quantized.onnx.
 The build pins the complete model SHA-256 in assets/caption-alignment/source.json.
 Full Apache-2.0 text: assets/licenses/AI-Enhance-Apache-2.0.txt.
 Used locally for forced alignment of recognized words; no cloud transcription.
+
+## Face filter tracking
+
+Face mesh model: MediaPipe Face Landmarker V2 (478 landmarks), Google, Apache-2.0.
+Upstream: https://developers.google.com/edge/mediapipe/solutions/vision/face_landmarker
+ONNX conversion: PINTO model zoo, 410_FaceMeshV2 (face_landmarks_detector_1x3x256x256.onnx),
+https://github.com/PINTO0309/PINTO_model_zoo/tree/main/410_FaceMeshV2
+The shipped assets/face_filters/face_tracker.onnx wraps that network with colour conversion and
+face-region sampling (scripts/build_face_tracker_model.py). assets/face_filters/canonical.npz is
+derived from MediaPipe's canonical_face_model.obj (Apache-2.0) by scripts/build_face_canonical.py.
+Full Apache-2.0 text: assets/licenses/AI-Enhance-Apache-2.0.txt.
+
+Optional runtime downloaded on first use (not included in the base application): CPython 3.11
+embeddable package (PSF License), ONNX Runtime DirectML 1.23.0 (Microsoft, MIT; includes
+DirectML, Microsoft, MIT) and NumPy 1.26.4 (BSD-3-Clause). Their licence files stay in the
+installed component. Tracking runs on the graphics card only.
+- https://pypi.org/project/onnxruntime-directml/1.23.0/
+- https://pypi.org/project/numpy/1.26.4/

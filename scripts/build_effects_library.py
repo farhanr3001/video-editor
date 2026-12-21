@@ -21,6 +21,7 @@ SIZE = (384, 216)
 FPS = 30
 VERSION = 1
 TRANSITION_VERSION = 2
+CLASSIC_TRANSITION_VERSION = 3   # the 25 original transitions were redefined on 20 December 2026; their previews show the new look
 
 
 def run(only=None):
@@ -36,6 +37,7 @@ def run(only=None):
     from kinetic_cut.visual_fx import VISUAL_FX_SET, default_visual_fx
     from kinetic_cut.creative_effects import NAMES as CREATIVE, default_effect
     from kinetic_cut.transitions import Transition, default_transition_properties
+    from kinetic_cut.animated_transitions import CLASSIC_NAMES as CLASSIC, LIT_REVEALS as LIT
     from kinetic_cut.gpu_export import recipe, worker
     from kinetic_cut.exporter import ExportPreset
     from kinetic_cut.motion_gpu_render import scene_image
@@ -207,17 +209,20 @@ def run(only=None):
         if name=='Headline':return scene([rect('card',192,108,280,100,'#ffffff',radius=3),text('headline','YOUR HEADLINE',192,108,26,fill='#13171e',bold=True)])
         if name=='Timer / Countdown':
             return scene([dict(id='number',kind='text',x=192,y=105,font='Inter',font_size=56,fill=ink,width=300,height=100,text_mode='counter',number_decimals=0,number_prefix='00:0',keyframes={'number':keys((0,5),(3.2,2))})])
+        if name=='Stopwatch':
+            return scene([dict(id='number',kind='text',x=192,y=105,font='Inter',font_size=56,fill=ink,width=300,height=100,text_mode='counter',number_decimals=0,number_prefix='00:0',keyframes={'number':keys((0,0),(3.2,3))})])
         if name=='Progress Bar':return scene([rect('track',192,108,280,16,'#3d4b5c',radius=8),rect('progress',192,108,280,16,blue,radius=8,keyframes={'width':keys((0,14),(3.2,280)),'x':keys((0,59),(3.2,192))})])
         if name in ('Circle','Square','Rectangle'):
             return scene([dict(id='shape',kind='ellipse' if name=='Circle' else 'rectangle',x=192,y=108,width=116 if name!='Rectangle' else 230,height=116,fill='none',stroke=accent,stroke_width=5,radius=3)])
         if name=='Pointing Arrow':return scene([dict(id='arrow',kind='path',x=192,y=108,path=[['M',-95,0],['L',95,0],['M',53,-38],['L',95,0],['L',53,38]],fill='none',stroke=blue,stroke_width=7)])
         if name=='Speech Bubble / Quote Card':return scene([rect('quote',192,103,278,108,'#3a4c5b',radius=12),text('quote-text','A moment worth sharing',192,103,19)])
+        if name=='Roaming Watermark':return scene([rect('picture',192,108,330,178,'#31485a',radius=8),*[text(f'place-{n}','@yourname',x,y,15,opacity=o) for n,(x,y,o) in enumerate(((96,50,90),(288,96,35),(104,168,35)))]])
         if name=='Callout Badge':return scene([rect('badge',192,108,220,68,accent,radius=28),text('badge-text','WAIT FOR IT',192,108,22,fill='#20242d',bold=True)])
         # Static utility/analysis/audio cards: a specific icon or visual mark,
         # never a fake camera animation or a photographic face.
         from kinetic_cut.icons import lucide_icon
         group=L.GROUPS[name];symbol=EFFECT_ICONS.get(name,CATEGORY_STYLE[group][0])
-        if group=='Face Filters':symbol={'Big Eyes':'eye','Big Nose':'move','Big Lips':'speech','Face Twist':'rotate-cw','Custom Face':'sliders-horizontal','Puppy Ears & Nose':'bone','Cat Ears & Whiskers':'cat','AR Plague Mask':'venetian-mask','AR Pixel Glasses':'glasses'}[name]
+        if group=='Face Filters':symbol={'Big Eyes':'eye','Big Nose':'move','Big Lips':'speech','Face Twist':'rotate-cw','Custom Face':'sliders-horizontal','Pixel Glasses':'glasses','Aviator Sunglasses':'glasses','Gold Crown':'crown','Lipstick':'brush','Blush':'heart'}.get(name,'smile')
         icon_path=target/'samples'/('icon-'+L.asset_key(name)+'.png')
         lucide_icon(symbol,blue,72).pixmap(72,72).save(str(icon_path))
         nodes=[dict(id='symbol',kind='image',source=str(icon_path),x=192,y=91,width=70,height=70),text('label',name,192,160,16)]
@@ -240,7 +245,7 @@ def run(only=None):
         try:
             key=L.asset_key(name);temporal=name in L.ANIMATED_NAMES
             current=metadata.get(name,{})
-            version=3 if name=='Fade In / Out' else TRANSITION_VERSION if name in L.TRANSITION_SET or name in L.SPEEDS or L.GROUPS[name]=='Face Filters' or name=='Progress Bar' else VERSION
+            version=3 if name=='Fade In / Out' else CLASSIC_TRANSITION_VERSION+(1 if name in LIT or name=='Camera Shake Cut' else 0) if name in CLASSIC or name in LIT or name=='Camera Shake Cut' else TRANSITION_VERSION if name in L.TRANSITION_SET or name in L.SPEEDS or L.GROUPS[name]=='Face Filters' or name=='Progress Bar' else VERSION
             if current.get('version')==version and L.asset_path(current,'thumbnail') and (not temporal or L.asset_path(current,'preview')):
                 continue
             directory=output/key;directory.mkdir(exist_ok=True)

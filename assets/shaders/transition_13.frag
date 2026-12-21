@@ -4,7 +4,7 @@ layout(location=0) out vec4 fragColor;
 layout(std140,binding=0) uniform buf {mat4 qt_Matrix;float qt_Opacity;float effectTime;vec4 p1;vec4 p2;};
 layout(binding=1) uniform sampler2D sourceA;
 layout(binding=2) uniform sampler2D sourceB;
-void main(){vec2 uv=qt_TexCoord0,uvA=uv,uvB=uv;float weight=effectTime;
+void main(){vec2 uv=qt_TexCoord0,uvA=uv,uvB=uv;float weight=effectTime,glowAmount=0.;
 bool t0=(1e-06>effectTime);
 float t1=(uv.x*p1.y);
 float t2=floor(t1);

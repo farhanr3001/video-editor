@@ -252,14 +252,16 @@ class TrackingEffectTests(unittest.TestCase):
         project=Project(media=[media],timeline=[item]); project.settings.width=256; project.settings.height=144; project.playhead=2.
         rect=QRectF(0,0,256,144)
         self.assertEqual(prepare_layer_image(RasterContext(project,False,1.),item,image,rect,rect),result)
-        item.effects.append(dict(name='Party Hat',enabled=True))
+        item.effects.append(dict(name='Big Eyes',enabled=True))                 # a tracked face filter: the face is tracked in the fixed crop
+        self.assertIn('cannot be combined',tracking.export_error(follow,media,item))
+        item.effects[-1]=dict(name='Remove Person Background',enabled=True)
         self.assertIn('cannot be combined',tracking.export_error(follow,media,item))
         self.assertIn('unavailable',tracking.status(item,media,2.))
         self.assertEqual(tracking.effective_crop(item,media,2.),item.crop)
         from kinetic_cut.vision_effects import prepare_export
         with self.assertRaisesRegex(ValueError,'cannot be combined'):
             prepare_export(project,'ffmpeg',None,threading.Event())
-        item.effects=[dict(name='Party Hat',enabled=True)]
+        item.effects=[dict(name='Pixel Glasses',enabled=True)]
         self.assertIn('cannot be combined',tracking.export_error(follow,media,item)) # A proposed dialog effect, not yet installed.
 
     def test_follow_crop_real_export_cropped_facecam_retime_and_held_loss_parity(self):

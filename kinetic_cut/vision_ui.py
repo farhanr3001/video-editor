@@ -4,10 +4,10 @@ from pathlib import Path
 from PySide6.QtCore import Qt
 from PySide6.QtWidgets import QDialog,QMessageBox,QProgressDialog
 from . import vision_component as component
-from .vision_effects import NAMES,FACE_NAMES,POSE_NAMES,MESH_NAMES,valid
+from .vision_effects import NAMES,valid
 
 def _valid_for_names(info,media,item,names):
-    return valid(info,media,item,any(name in POSE_NAMES for name in names),any(name in MESH_NAMES for name in names))
+    return valid(info,media,item)
 
 def reanalyse_pasted(window,targets,context='pasted'):
     """Retain reusable analysis, otherwise analyse the actual pasted destinations."""
@@ -70,7 +70,7 @@ def begin(window,name=None,reanalyse=False):
     if getattr(window,'_vision_busy',False):QMessageBox.information(window,'Analysis in progress','Wait for the current face/background analysis or cancel it first.'); return
     project=window.project; media=project.media_by_id(item.media_id); existing_effect=window.inspector.effect() if reanalyse else None
     if not media or media.kind not in {'image','video'}:return
-    require_extra=name in POSE_NAMES|MESH_NAMES or any(e.get('name') in POSE_NAMES|MESH_NAMES for e in item.effects)
+    require_extra=False
     cached=next((e['analysis'] for e in item.effects if e.get('name') in NAMES and _valid_for_names(e.get('analysis',{}),media,item,[name] if require_extra else [])),None)
     def commit(info):
         if window.transport.closed:return
@@ -81,26 +81,6 @@ def begin(window,name=None,reanalyse=False):
         detected=info['person_frames'] if name=='Remove Person Background' else info['face_frames']
         if not detected:
             QMessageBox.information(window,'Person not detected' if name=='Remove Person Background' else 'Face not detected','No reliable '+('person' if name=='Remove Person Background' else 'face')+' was detected in this cropped clip. No effect was applied. Try adjusting the crop so the subject is visible.'); return
-        if name=='Custom Face':
-            from .custom_face_dialog import CustomFaceDialog
-            existing=next((e for e in current.effects if e.get('name')=='Custom Face'),None)
-            dialog=CustomFaceDialog(window,media,current,info,existing)
-            if dialog.exec()!=QDialog.Accepted:
-                window.statusBar().showMessage('Custom Face cancelled · clip unchanged',5000)
-                return
-            target=project.item_by_id(item.id)
-            if window.project is not project or target is not current or project.track_states.get(current.track,{}).get('locked') or not _valid_for_names(info,project.media_by_id(current.media_id),current,[name]):
-                QMessageBox.warning(window,'Clip changed','The clip changed while Custom Face was open. No changes were applied.'); return
-            for effect in current.effects:
-                if effect.get('name') in NAMES:effect['analysis']=copy.deepcopy(info)
-            if existing:existing.update(dialog.result_effect())
-            else:current.effects.append(dialog.result_effect())
-            window.model_changed(); window.select_item(current.id); window.inspector.tabs.setCurrentIndex(2)
-            from .effects_library import used
-            used(window, name)
-            index=next(n for n,e in enumerate(current.effects) if e['name']=='Custom Face')
-            window.inspector.effect_picker.setCurrentIndex(index)
-            window.statusBar().showMessage(f'Custom Face applied · {detected}/{info["frames"]} frames tracked · Undo available',7000)
             return
         for effect in current.effects:
             if effect.get('name') in NAMES:effect['analysis']=copy.deepcopy(info)
@@ -112,7 +92,6 @@ def begin(window,name=None,reanalyse=False):
         used(window, name)
         index=next(n for n,e in enumerate(current.effects) if e['name']==name); window.inspector.effect_picker.setCurrentIndex(index)
         window.statusBar().showMessage(f'{name} applied · detection in {detected}/{info["frames"]} frames · Undo available',7000)
-        if name in FACE_NAMES and detected<info['frames']*.9:QMessageBox.information(window,'Face tracking completed',f'Face detected in {detected} of {info["frames"]} analysed frames. The face filter disappears when tracking is lost, so no stale distortion remains on the image. Review playback before exporting.')
     if cached and not reanalyse:commit(cached); return
     root=component.component_root()
     if not component.ready(root):
@@ -140,22 +119,3 @@ def begin(window,name=None,reanalyse=False):
         if cancelled:window.statusBar().showMessage('Analysis cancelled · timeline unchanged',5000)
         else:QMessageBox.warning(window,'Analysis could not finish',detail[-2000:]+'\n\nThe timeline and original media were not changed.')
     worker=Worker(work); worker.signals.progress.connect(update); worker.signals.result.connect(done); worker.signals.error.connect(failed); window.start_worker(worker)
-
-
-def customize(window):
-    """Reopen saved Custom Face values without changing the clip on Cancel."""
-    from .custom_face_dialog import CustomFaceDialog
-    item=window.project.item_by_id(window.timeline.selected_id)
-    effect=window.inspector.effect() if item else None
-    if not item or not effect or effect.get('name')!='Custom Face':return
-    media=window.project.media_by_id(item.media_id)
-    if not media or not _valid_for_names(effect.get('analysis',{}),media,item,['Custom Face']):
-        QMessageBox.information(window,'Analysis needed','The face mesh is missing or the source/crop changed. Click Re-analyse current crop first.'); return
-    original=copy.deepcopy(effect)
-    dialog=CustomFaceDialog(window,media,item,effect['analysis'],effect)
-    if dialog.exec()!=QDialog.Accepted:return
-    current=window.project.item_by_id(item.id)
-    if current is not item or window.project.track_states.get(item.track,{}).get('locked') or effect!=original:
-        QMessageBox.warning(window,'Clip changed','The clip changed while Custom Face was open. No changes were applied.'); return
-    effect.update(dialog.result_effect())
-    window.model_changed(); window.select_item(item.id); window.inspector.tabs.setCurrentIndex(2)

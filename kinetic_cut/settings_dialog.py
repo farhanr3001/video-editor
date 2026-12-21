@@ -10,7 +10,7 @@ from .feature_packs import size_label
 
 SHORTCUT_LABELS = {
     "import": "Import media", "save": "Save project", "export": "Export", "undo": "Undo", "redo": "Redo",
-    "selection_mode": "Selection mode", "blade_mode": "Cut/Split", "crop_selected": "Crop selected",
+    "selection_mode": "Selection mode", "blade_mode": "Cut/Split", "gap_mode": "Delete Gaps tool", "crop_selected": "Crop selected",
     "snapping": "Toggle snapping", "retime_controls": "Retime controls",
     "play_pause": "Play / pause", "shuttle_back": "Shuttle back", "shuttle_stop": "Stop",
     "shuttle_forward": "Shuttle forward", "mark_in": "Mark in", "mark_out": "Mark out",
@@ -21,7 +21,7 @@ SHORTCUT_LABELS = {
 SECTIONS = (
     ("File & project", ("import", "save", "export", "undo", "redo")),
     ("Playback", ("play_pause", "shuttle_back", "shuttle_stop", "shuttle_forward", "mark_in", "mark_out")),
-    ("Editing", ("selection_mode", "blade_mode", "cut", "delete", "ripple_delete", "crop_selected", "snapping", "retime_controls")),
+    ("Editing", ("selection_mode", "blade_mode", "gap_mode", "cut", "delete", "ripple_delete", "crop_selected", "snapping", "retime_controls")),
     ("Tools", ("vertical_layout", "captions", "remove_silence", "instant_package")),
 )
 CUSTOM_MODEL = '__custom_model__'

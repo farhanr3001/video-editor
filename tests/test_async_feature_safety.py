@@ -403,15 +403,15 @@ class CacheRemovalFailureTests(unittest.TestCase):
             root=Path(temp)/'vocal-only-v1'; root.mkdir(); (root/'tool.exe').write_bytes(b'tool')
             with patch('kinetic_cut.feature_packs.manifest',return_value={}),patch('kinetic_cut.feature_packs.installed',side_effect=lambda key:key=='vocals' and root.exists()),patch('kinetic_cut.feature_packs.component_root',return_value=root),patch('kinetic_cut.cache_manager.clear',side_effect=PermissionError('unselected cache inaccessible')) as clear,patch.object(QMessageBox,'question',return_value=QMessageBox.Yes),patch.object(QMessageBox,'information'),patch.object(QMessageBox,'warning') as warning:
                 dialog=CacheManagerDialog(self.window); dialog.component_rows['vocals'][0].setChecked(True)
-                dialog.clear_selected(); clear.assert_not_called(); warning.assert_not_called()
+                dialog.clear_selected(); self.assertTrue(dialog.wait_for_clear()); clear.assert_not_called(); warning.assert_not_called()
                 self.assertFalse(root.exists()); dialog.close(); dialog.deleteLater()
 
     def test_selected_cache_failure_is_reported_and_clear_button_recovers(self):
         from kinetic_cut.cache_manager import CacheManagerDialog
         with patch('kinetic_cut.feature_packs.manifest',return_value={}),patch('kinetic_cut.feature_packs.installed',return_value=False),patch('kinetic_cut.cache_manager.clear',side_effect=PermissionError('selected cache inaccessible')) as clear,patch.object(QMessageBox,'question',return_value=QMessageBox.Yes),patch.object(QMessageBox,'warning') as warning:
             dialog=CacheManagerDialog(self.window); dialog.rows['thumbs'][0].setEnabled(True); dialog.rows['thumbs'][0].setChecked(True)
-            dialog.clear_selected(); clear.assert_called_once_with(['thumbs'])
-            self.assertIn('selected cache inaccessible',warning.call_args.args[2])
+            dialog.clear_selected(); self.assertTrue(dialog.wait_for_clear()); clear.assert_called_once_with(['thumbs'])
+            self.assertIn('selected cache inaccessible',warning.call_args.args[2]); self.assertTrue(dialog.wait_for_scan())
             self.assertTrue(dialog.clear_button.isEnabled()); dialog.close(); dialog.deleteLater()
 
 

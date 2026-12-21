@@ -25,6 +25,10 @@ def samples(project,item,frames):
     if item.role!='graphic' or not is_motion(item.graphic_type):
         from .graphics import GRAPHICS_CATALOG
         kind=GRAPHICS_CATALOG.get(item.graphic_type,{}).get('kind')
+        if item.role=='graphic' and kind=='watermark':
+            from .watermark import jump_times
+            for jump in jump_times(item):interval(jump,jump)
+            return sorted(result)
         if item.role!='graphic' or kind not in ('circle','arrow','square','rectangle','speech_bubble','callout_badge'):
             return list(range(frames))
         return sorted(result)

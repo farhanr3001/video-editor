@@ -108,20 +108,17 @@ def install(progress,cancel,root=None):
 
 
 def graphics_runtime():
-    """The AI Enhance runtime's CUDA engine, when the user has installed it."""
-    from . import enhance_component
-    root=enhance_component.component_root()
-    try:
-        if enhance_component.ready(root) and json.loads((root/"ready.json").read_text()).get("acceleration")=="CUDA":return root
-    except (OSError,ValueError,AttributeError):pass
-    return None
+    """The NVIDIA graphics engine, when the user has installed it."""
+    from . import graphics_engine
+    root=graphics_engine.component_root()
+    return root if graphics_engine.ready(root) else None
 
 
 def _separate(root,sources,vocals,directory,progress,cancel):
     """Always on the graphics card: the owner does not want this work on the processor."""
     from .icons import resource_path
     graphics=graphics_runtime()
-    if not graphics:raise RuntimeError("Vocal Only runs on an NVIDIA graphics card and needs the AI Enhance component with CUDA.")
+    if not graphics:raise RuntimeError("Vocal Only runs on an NVIDIA graphics card and needs the NVIDIA graphics engine from Optional downloads.")
     env=os.environ.copy(); env.update(OMP_NUM_THREADS="1",MKL_NUM_THREADS="1",PYTHONNOUSERSITE="1",PYTHONIOENCODING="utf-8")
     listing=directory/"sources.txt"; listing.write_text("\n".join(map(str,sources)),encoding="utf-8")
     try:

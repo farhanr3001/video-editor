@@ -36,6 +36,13 @@ def preview_checks(window,out,check,wait):
   check(label+' keeps supported sources GPU eligible',not gpu.cpu_media('0') and not gpu.cpu_media('1'))
  for name in NAMES:
   trans.name=name;trans.properties={};parity('transition-'+name.replace(' ','-'))
+ # The 25 original transitions share the export's shader maths. Additive Dissolve is left out here only because
+ # the compatibility reference adds onto the viewer's grey backdrop, which the export and the card do not.
+ from .legacy_transition_gpu import NAMES as ORIGINAL
+ for name in ORIGINAL:
+  if name=='Additive Dissolve':continue
+  trans.name=name;trans.properties={}
+  for at in (1.5,2,2.3):parity('original-'+name.replace(' ','-').replace('/','')+'-'+str(at),at)
  trans.name='Explosion';trans.properties={}
  a.transform=Transform(.35,.6,.65,rotation=17,flip_horizontal=True);a.crop=Crop(.1,.1,.8,.8);a.opacity=65
  b.transform=Transform(.6,.45,.8,rotation=-10);b.opacity=80

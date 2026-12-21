@@ -271,6 +271,8 @@ class EmojiTextEdit(QPlainTextEdit):
 
     def toggle_case(self):
         if self.isReadOnly():return
+        # With several texts selected the owner changes each one's own words.
+        if callable(getattr(self,'case_handler',None)) and self.case_handler():self.setFocus(); return
         value=self.toPlainText(); cursor=self.textCursor(); cursor.beginEditBlock(); cursor.select(QTextCursor.Document)
         cursor.insertText(value.lower() if value.isupper() else value.upper()); cursor.endEditBlock(); self.setTextCursor(cursor); self.setFocus()
     def changeEvent(self,event):

@@ -26,7 +26,7 @@ SUBSECTIONS = {'Visual FX': VISUAL_FX_SUBSECTIONS,
 # A play button represents meaningful temporal behaviour, never a generic zoom.
 ANIMATED_NAMES = (set(VISUAL_FX_SET) | set(TRANSITION_SET) | set(ANIMATED) |
                   set(PRESETS) | set(SPEEDS) |
-                  {'Motion Composition', 'Timer / Countdown', 'Progress Bar',
+                  {'Motion Composition', 'Timer / Countdown', 'Stopwatch', 'Progress Bar',
                    'Object Tracking', 'Fade In / Out'}) - TITLES
 
 

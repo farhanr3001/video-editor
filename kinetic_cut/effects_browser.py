@@ -211,7 +211,10 @@ class EffectsBrowser(QWidget):
         body = QWidget(); column = QVBoxLayout(body); column.setContentsMargins(7, 3, 5, 0); column.setSpacing(4)
         bar = QHBoxLayout(); self.category_label = QLabel(); self.category_label.setMinimumWidth(0)
         self.category_label.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred)
-        self.count_label = QLabel(); bar.addWidget(self.category_label, 1); bar.addWidget(self.count_label)
+        self.clear_recent_button = QPushButton('Clear'); self.clear_recent_button.setProperty('compact', True)
+        self.clear_recent_button.setToolTip('Empty the Recently used list'); self.clear_recent_button.setAccessibleName('Clear recently used effects')
+        self.clear_recent_button.clicked.connect(self.clear_recent); self.clear_recent_button.hide()
+        self.count_label = QLabel(); bar.addWidget(self.category_label, 1); bar.addWidget(self.clear_recent_button); bar.addWidget(self.count_label)
         bar.addWidget(self.search, 1)
         self.grid_button = self._button('layout-grid', 'Card view', self.set_grid)
         self.list_button = self._button('list', 'List view', self.set_list)
@@ -251,6 +254,9 @@ class EffectsBrowser(QWidget):
         self.layout_timer = QTimer(self); self.layout_timer.setSingleShot(True); self.layout_timer.setInterval(35); self.layout_timer.timeout.connect(self.layout_items)
         self.scroll_restore_timer=QTimer(self); self.scroll_restore_timer.setSingleShot(True); self.scroll_restore_timer.timeout.connect(self._restore_scroll)
         self.list.viewport().installEventFilter(self); self.list.installEventFilter(self)
+        # The policy belongs on the list: a scroll area handles its viewport's right-click itself, so a
+        # policy set on the viewport is never consulted. The point it reports is in viewport coordinates.
+        self.list.setContextMenuPolicy(Qt.CustomContextMenu); self.list.customContextMenuRequested.connect(self.recent_menu)
         self.categories.currentTextChanged.connect(self._category_changed)
         self.search.textChanged.connect(self.refresh); self.search.dismissed.connect(self.list.setFocus)
         self.subsections.currentIndexChanged.connect(self._subsection_changed)
@@ -335,6 +341,32 @@ class EffectsBrowser(QWidget):
         self.save_preference('effects_recent', list(self.recent))
         if self.category() == library.RECENT: self.refresh()
 
+    def forget_used(self, name):
+        if name not in self.recent: return
+        self.recent = [n for n in self.recent if n != name]
+        self.save_preference('effects_recent', list(self.recent))
+        if self.category() == library.RECENT: self.refresh()
+
+    def clear_recent(self):
+        if not self.recent: return
+        self.recent = []
+        self.save_preference('effects_recent', [])
+        if self.category() == library.RECENT: self.refresh()
+
+    def recent_menu(self, point):
+        """Right-click on an effect inside Recently used."""
+        if self.category() != library.RECENT or self.search.text().strip(): return
+        item = self.list.itemAt(point); name = item.data(NAME) if item else ''
+        if not name: return
+        from PySide6.QtWidgets import QMenu
+        menu = QMenu(self.list)
+        menu.addAction(lucide_icon('trash-2'), 'Remove from Recently used', lambda: self.forget_used(name))
+        menu.addAction('Clear Recently used', self.clear_recent)
+        self.show_menu(menu, self.list.viewport().mapToGlobal(point)); menu.deleteLater()
+
+    @staticmethod
+    def show_menu(menu, where): menu.exec(where)
+
     def _entries(self):
         category = self.category(); query = self.search.text().strip().casefold()
         if query:
@@ -400,6 +432,7 @@ class EffectsBrowser(QWidget):
         self.category_label.setText('Search results' if self.search.text().strip() else self.category())
         self.category_label.setToolTip(self.category_label.text()); self.count_label.setText(str(count))
         self.subsections.setVisible(bool(library.SUBSECTIONS.get(self.category())) and not self.search.text().strip())
+        self.clear_recent_button.setVisible(self.category() == library.RECENT and not self.search.text().strip() and bool(self.recent))
         self.layout_items(); self._selection_changed(); self.scroll_restore_timer.start(0)
 
     def layout_items(self):

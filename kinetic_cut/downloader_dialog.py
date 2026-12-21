@@ -34,6 +34,9 @@ PYTHON_BIN = r"C:\Python310\python.exe" if Path(r"C:\Python310\python.exe").exis
 
 
 def ytdlp_command() -> list[str]:
+    from .downloader_update import program
+    updated=program()
+    if updated:return [str(updated)]       # The self-updated downloader; the built-in one ages with the app.
     if getattr(sys,'frozen',False):
         return [sys.executable,'--media-download-helper']
     return [PYTHON_BIN,'-m','yt_dlp']
@@ -389,6 +392,30 @@ class _DownloaderCallbacks(QObject):
         self.deleteLater()
 
 
+class _UpdateWorker(_DownloaderTask):
+    """Looks for a newer downloader, or installs the one named."""
+    found=Signal(str)
+    progress=Signal(int)
+    installed=Signal(str)
+    error=Signal(str)
+
+    def __init__(self,version=''):
+        super().__init__(); self.version=version
+
+    def run(self):
+        from . import downloader_update as update
+        try:
+            if not self.version:
+                self.found.emit(update.available())
+            else:
+                update.install(self.version,self.progress.emit,self._cancel.is_set)
+                self.installed.emit(self.version)
+        except InterruptedError:pass
+        except Exception as error:
+            if self.version:self.error.emit(str(error))
+        finally:self.settled.emit()
+
+
 class _FetchMetadataWorker(_DownloaderTask):
     finished = Signal(dict)
     error = Signal(str)
@@ -635,6 +662,7 @@ class MediaDownloaderDialog(QDialog):
 
         self._closed=False
         self._fetch_thread=None; self._thumb_thread=None; self._download_thread=None
+        self._update_thread=None; self._update_version=''
         self._fetch_worker: _FetchMetadataWorker | None = None
         self._thumb_worker: _ThumbnailWorker | None = None
         self._download_worker: _DownloadWorker | None = None
@@ -643,6 +671,7 @@ class MediaDownloaderDialog(QDialog):
 
         self._setup_ui()
         self._apply_theme()
+        self._check_update()
         
         if initial_url:
             self.url_input.setText(initial_url)
@@ -701,6 +730,28 @@ class MediaDownloaderDialog(QDialog):
 
         self.platform_buttons["youtube"].setChecked(True)
         root.addLayout(platforms_layout)
+
+        # Shown only when a newer downloader exists: YouTube breaks old ones.
+        self.update_bar = QFrame()
+        self.update_bar.setObjectName("updateBar")
+        update_layout = QHBoxLayout(self.update_bar)
+        update_layout.setContentsMargins(12, 8, 8, 8)
+        update_layout.setSpacing(10)
+        update_icon = QLabel()
+        set_ui_icon(update_icon, 'refresh-cw', '#ff5744', 18)
+        update_layout.addWidget(update_icon)
+        self.update_lbl = QLabel()
+        self.update_lbl.setObjectName("updateText")
+        self.update_lbl.setWordWrap(True)
+        update_layout.addWidget(self.update_lbl, 1)
+        self.update_btn = QPushButton("Update downloader")
+        self.update_btn.setObjectName("pasteButton")
+        self.update_btn.setFixedHeight(32)
+        self.update_btn.setToolTip("Download the newest yt-dlp from its official releases (about 20 MB). Your videos and settings are not touched.")
+        self.update_btn.clicked.connect(self._install_update)
+        update_layout.addWidget(self.update_btn)
+        self.update_bar.hide()
+        root.addWidget(self.update_bar)
 
         # 3. URL Input Bar with Link icon & Fetch Button
         input_container = QFrame()
@@ -924,7 +975,7 @@ class MediaDownloaderDialog(QDialog):
         self.cancel_download_btn.hide(); root.addWidget(self.cancel_download_btn,0,Qt.AlignRight)
 
     def _apply_theme(self):
-        set_ui_style(self, '\n            QDialog {\n                background-color: @bg_panel;\n                color: @text_main;\n                font-family: \'Segoe UI\', Inter, sans-serif;\n            }\n            #headerTitle {\n                font-size: 20px;\n                font-weight: 700;\n                color: @text_main;\n            }\n            #headerSubtitle {\n                font-size: 12px;\n                color: @text_sub;\n            }\n            #platformPill {\n                background-color: @bg_panel;\n                border: 1px solid @border_subtle;\n                border-radius: 8px;\n                color: @text_main;\n                font-size: 13px;\n                font-weight: 600;\n                padding: 10px 14px;\n                text-align: center;\n            }\n            #platformPill:hover {\n                background-color: @bg_hover;\n                border-color: @border_subtle;\n            }\n            #platformPill:checked {\n                background-color: @bg_selected;\n                border: 2px solid @accent;\n                color: @text_selected;\n            }\n            #inputContainer {\n                background-color: @bg_panel;\n                border: 1px solid @border_subtle;\n                border-radius: 8px;\n            }\n            #urlInput {\n                background: transparent;\n                border: none;\n                color: @text_main;\n                font-size: 13px;\n                padding: 4px;\n            }\n            #urlInput:focus {\n                outline: none;\n            }\n            #clearButton {\n                background: transparent;\n                border: none;\n                color: @text_sub;\n                font-size: 12px;\n                font-weight: bold;\n                border-radius: 11px;\n            }\n            #clearButton:hover {\n                background-color: @bg_hover;\n                color: @text_main;\n            }\n            #pasteButton {\n                background-color: @bg_panel;\n                border: 1px solid @border_subtle;\n                border-radius: 6px;\n                color: @text_sub;\n                font-size: 12px;\n                font-weight: 600;\n                padding: 0 12px;\n            }\n            #pasteButton:hover {\n                background-color: @bg_hover;\n                color: @text_main;\n                border-color: @border_subtle;\n            }\n            #fetchButton {\n                background-color: @accent;\n                border: none;\n                border-radius: 6px;\n                color: @accent_text;\n                font-size: 13px;\n                font-weight: 700;\n                padding: 0 18px;\n            }\n            #fetchButton:hover {\n                background-color: @accent;\n            }\n            #fetchButton:pressed {\n                background-color: @accent;\n            }\n            #fetchButton:disabled {\n                background-color: @danger_bg;\n                color: @text_disabled;\n            }\n            #previewCard {\n                background-color: @bg_panel;\n                border: 1px solid @border_subtle;\n                border-radius: 12px;\n            }\n            #thumbImage {\n                background-color: @bg_panel;\n                border: 1px solid @border_subtle;\n                border-radius: 8px;\n                color: @text_sub;\n                font-size: 12px;\n            }\n            #durationBadge {\n                background-color: rgba(0, 0, 0, 0.78);\n                border-radius: 4px;\n                color: @text_main;\n                font-size: 11px;\n                font-weight: 700;\n            }\n            #videoTitle {\n                font-size: 15px;\n                font-weight: 700;\n                color: @text_main;\n                line-height: 1.3;\n            }\n            #platformIndicator {\n                color: @text_sub;\n                font-size: 12px;\n                font-weight: 600;\n            }\n            #authorName {\n                color: @text_main;\n                font-size: 12px;\n                font-weight: 600;\n            }\n            #authorSubs {\n                color: @text_sub;\n                font-size: 12px;\n            }\n            #statsText {\n                color: @text_sub;\n                font-size: 12px;\n            }\n            #formLabel {\n                color: @text_sub;\n                font-size: 11px;\n                font-weight: 600;\n                text-transform: uppercase;\n                letter-spacing: 0.5px;\n            }\n            #styledCombo {\n                background-color: @bg_panel;\n                border: 1px solid @border_subtle;\n                border-radius: 6px;\n                color: @text_main;\n                font-size: 12px;\n                padding: 6px 10px;\n                min-height: 24px;\n            }\n            #styledCombo:hover {\n                border-color: @border_subtle;\n            }\n            #downloadProgress {\n                background-color: @bg_panel;\n                border: none;\n                border-radius: 4px;\n            }\n            #downloadProgress::chunk {\n                background-color: @accent;\n                border-radius: 4px;\n            }\n            #statusLabel {\n                color: @info;\n                font-size: 12px;\n                font-weight: 600;\n            }\n            #btnDownloadVideo {\n                background-color: @accent;\n                border: none;\n                border-radius: 8px;\n            }\n            #btnDownloadVideo:hover {\n                background-color: @accent;\n            }\n            #btnDownloadVideo:pressed {\n                background-color: @accent;\n            }\n            #btnDownloadVideo:disabled {\n                background-color: @danger_bg;\n            }\n            #btnDownloadAudio {\n                background-color: @bg_panel;\n                border: 1px solid @border_subtle;\n                border-radius: 8px;\n            }\n            #btnDownloadAudio:hover {\n                background-color: @bg_hover;\n                border-color: @border_subtle;\n            }\n            #btnDownloadAudio:pressed {\n                background-color: @bg_panel;\n            }\n            #btnDownloadAudio:disabled {\n                background-color: @bg_panel;\n                border-color: @border_subtle;\n            }\n            #btnDownloadAudio[primarySound="true"] {\n                background-color: @accent;\n                border: none;\n            }\n            #btnDownloadAudio[primarySound="true"]:hover {\n                background-color: @accent;\n            }\n            #btnDownloadAudio[primarySound="true"]:pressed {\n                background-color: @accent;\n            }\n            #btnMainText {\n                color: @text_main;\n                font-size: 14px;\n                font-weight: 700;\n            }\n            #btnSubTextLight {\n                color: @text_main;\n                font-size: 11px;\n            }\n            #btnSubTextMuted {\n                color: @text_sub;\n                font-size: 11px;\n            }\n        ')
+        set_ui_style(self, '\n            QDialog {\n                background-color: @bg_panel;\n                color: @text_main;\n                font-family: \'Segoe UI\', Inter, sans-serif;\n            }\n            #headerTitle {\n                font-size: 20px;\n                font-weight: 700;\n                color: @text_main;\n            }\n            #headerSubtitle {\n                font-size: 12px;\n                color: @text_sub;\n            }\n            #platformPill {\n                background-color: @bg_panel;\n                border: 1px solid @border_subtle;\n                border-radius: 8px;\n                color: @text_main;\n                font-size: 13px;\n                font-weight: 600;\n                padding: 10px 14px;\n                text-align: center;\n            }\n            #platformPill:hover {\n                background-color: @bg_hover;\n                border-color: @border_subtle;\n            }\n            #platformPill:checked {\n                background-color: @bg_selected;\n                border: 2px solid @accent;\n                color: @text_selected;\n            }\n            #inputContainer {\n                background-color: @bg_panel;\n                border: 1px solid @border_subtle;\n                border-radius: 8px;\n            }\n            #updateBar {\n                background-color: @bg_panel;\n                border: 1px solid @accent;\n                border-radius: 8px;\n            }\n            #updateText {\n                color: @text_main;\n                font-size: 12px;\n            }\n            #urlInput {\n                background: transparent;\n                border: none;\n                color: @text_main;\n                font-size: 13px;\n                padding: 4px;\n            }\n            #urlInput:focus {\n                outline: none;\n            }\n            #clearButton {\n                background: transparent;\n                border: none;\n                color: @text_sub;\n                font-size: 12px;\n                font-weight: bold;\n                border-radius: 11px;\n            }\n            #clearButton:hover {\n                background-color: @bg_hover;\n                color: @text_main;\n            }\n            #pasteButton {\n                background-color: @bg_panel;\n                border: 1px solid @border_subtle;\n                border-radius: 6px;\n                color: @text_sub;\n                font-size: 12px;\n                font-weight: 600;\n                padding: 0 12px;\n            }\n            #pasteButton:hover {\n                background-color: @bg_hover;\n                color: @text_main;\n                border-color: @border_subtle;\n            }\n            #fetchButton {\n                background-color: @accent;\n                border: none;\n                border-radius: 6px;\n                color: @accent_text;\n                font-size: 13px;\n                font-weight: 700;\n                padding: 0 18px;\n            }\n            #fetchButton:hover {\n                background-color: @accent;\n            }\n            #fetchButton:pressed {\n                background-color: @accent;\n            }\n            #fetchButton:disabled {\n                background-color: @danger_bg;\n                color: @text_disabled;\n            }\n            #previewCard {\n                background-color: @bg_panel;\n                border: 1px solid @border_subtle;\n                border-radius: 12px;\n            }\n            #thumbImage {\n                background-color: @bg_panel;\n                border: 1px solid @border_subtle;\n                border-radius: 8px;\n                color: @text_sub;\n                font-size: 12px;\n            }\n            #durationBadge {\n                background-color: rgba(0, 0, 0, 0.78);\n                border-radius: 4px;\n                color: @text_main;\n                font-size: 11px;\n                font-weight: 700;\n            }\n            #videoTitle {\n                font-size: 15px;\n                font-weight: 700;\n                color: @text_main;\n                line-height: 1.3;\n            }\n            #platformIndicator {\n                color: @text_sub;\n                font-size: 12px;\n                font-weight: 600;\n            }\n            #authorName {\n                color: @text_main;\n                font-size: 12px;\n                font-weight: 600;\n            }\n            #authorSubs {\n                color: @text_sub;\n                font-size: 12px;\n            }\n            #statsText {\n                color: @text_sub;\n                font-size: 12px;\n            }\n            #formLabel {\n                color: @text_sub;\n                font-size: 11px;\n                font-weight: 600;\n                text-transform: uppercase;\n                letter-spacing: 0.5px;\n            }\n            #styledCombo {\n                background-color: @bg_panel;\n                border: 1px solid @border_subtle;\n                border-radius: 6px;\n                color: @text_main;\n                font-size: 12px;\n                padding: 6px 10px;\n                min-height: 24px;\n            }\n            #styledCombo:hover {\n                border-color: @border_subtle;\n            }\n            #downloadProgress {\n                background-color: @bg_panel;\n                border: none;\n                border-radius: 4px;\n            }\n            #downloadProgress::chunk {\n                background-color: @accent;\n                border-radius: 4px;\n            }\n            #statusLabel {\n                color: @info;\n                font-size: 12px;\n                font-weight: 600;\n            }\n            #btnDownloadVideo {\n                background-color: @accent;\n                border: none;\n                border-radius: 8px;\n            }\n            #btnDownloadVideo:hover {\n                background-color: @accent;\n            }\n            #btnDownloadVideo:pressed {\n                background-color: @accent;\n            }\n            #btnDownloadVideo:disabled {\n                background-color: @danger_bg;\n            }\n            #btnDownloadAudio {\n                background-color: @bg_panel;\n                border: 1px solid @border_subtle;\n                border-radius: 8px;\n            }\n            #btnDownloadAudio:hover {\n                background-color: @bg_hover;\n                border-color: @border_subtle;\n            }\n            #btnDownloadAudio:pressed {\n                background-color: @bg_panel;\n            }\n            #btnDownloadAudio:disabled {\n                background-color: @bg_panel;\n                border-color: @border_subtle;\n            }\n            #btnDownloadAudio[primarySound="true"] {\n                background-color: @accent;\n                border: none;\n            }\n            #btnDownloadAudio[primarySound="true"]:hover {\n                background-color: @accent;\n            }\n            #btnDownloadAudio[primarySound="true"]:pressed {\n                background-color: @accent;\n            }\n            #btnMainText {\n                color: @text_main;\n                font-size: 14px;\n                font-weight: 700;\n            }\n            #btnSubTextLight {\n                color: @text_main;\n                font-size: 11px;\n            }\n            #btnSubTextMuted {\n                color: @text_sub;\n                font-size: 11px;\n            }\n        ')
 
     def _set_platform(self, key: str):
         self.active_platform = key
@@ -972,6 +1023,51 @@ class MediaDownloaderDialog(QDialog):
                 self.btn_download_video.setEnabled(True); self.btn_download_audio.setEnabled(True); self.fetch_btn.setEnabled(True)
         elif job is self._fetch_thread:self._fetch_thread=None; self._fetch_worker=None
         elif job is self._thumb_thread:self._thumb_thread=None; self._thumb_worker=None
+
+    def _run_update(self,version=''):
+        if self._closed or self._update_thread and self._update_thread.isRunning():return None
+        worker=_UpdateWorker(version); job=RetainedThread(worker); self._update_thread=job
+        worker.found.connect(self._update_found,Qt.QueuedConnection)
+        worker.progress.connect(self._update_progress,Qt.QueuedConnection)
+        worker.installed.connect(self._update_installed,Qt.QueuedConnection)
+        worker.error.connect(self._update_failed,Qt.QueuedConnection)
+        self.destroyed.connect(job.cancel)
+        job.start(); return job
+
+    def _check_update(self):
+        if os.environ.get('KINETIC_CUT_SELFTEST') or os.environ.get('KINETIC_CUT_HOME'):return   # Tests never go online.
+        self._run_update()
+
+    @Slot(str)
+    def _update_found(self,version):
+        if self._closed:return
+        self._update_version=version
+        if not version:self.update_bar.hide(); return
+        self.update_lbl.setText(f"A downloader update is available ({version}). YouTube downloads can fail until it is installed.")
+        self.update_btn.setText("Update downloader"); self.update_btn.setEnabled(True); self.update_bar.show()
+
+    def _install_update(self):
+        if not self._update_version or self._download_thread and self._download_thread.isRunning():return
+        if self._update_thread and self._update_thread.isRunning():return
+        self.update_btn.setEnabled(False); self.update_btn.setText("Updating… 0%")
+        self._run_update(self._update_version)
+
+    @Slot(int)
+    def _update_progress(self,percent):
+        if not self._closed:self.update_btn.setText(f"Updating… {percent}%")
+
+    @Slot(str)
+    def _update_installed(self,version):
+        if self._closed:return
+        self._update_version=''
+        self.update_lbl.setText(f"Downloader updated to {version}. Try your download again.")
+        self.update_btn.hide(); self.status_lbl.setText(f"Downloader updated to {version}.")
+
+    @Slot(str)
+    def _update_failed(self,detail):
+        if self._closed:return
+        self.update_lbl.setText("The downloader update did not finish: "+detail[:160])
+        self.update_btn.setText("Try again"); self.update_btn.setEnabled(True)
 
     def _cancel_download(self):
         if self._download_thread:
@@ -1295,7 +1391,15 @@ class MediaDownloaderDialog(QDialog):
                         self._start_download(getattr(self, "_last_download_mode", "video"))
         else:
             self.status_lbl.setText(f"Download error: {err_msg[:60]}")
-            if not getattr(self, "_headless", False):
+            outdated=self._update_version and not self.update_bar.isHidden()
+            if outdated and not getattr(self, "_headless", False):
+                # The usual reason a site that worked before stops: the downloader is behind the site.
+                if QMessageBox.question(self, "Downloader out of date",
+                        f"This download failed, and a newer downloader ({self._update_version}) is available. Sites such as YouTube "
+                        "change often and stop working with older versions.\n\nUpdate the downloader now? Then press Download again.",
+                        QMessageBox.Yes | QMessageBox.No, QMessageBox.Yes) == QMessageBox.Yes:
+                    self._install_update()
+            elif not getattr(self, "_headless", False):
                 QMessageBox.critical(self, "Download Error", f"Failed to download media:\n\n{err_msg}")
 
     def closeEvent(self, event):
@@ -1304,7 +1408,7 @@ class MediaDownloaderDialog(QDialog):
 
     def _shutdown_tasks(self):
         self._closed=True
-        for job in (self._fetch_thread,self._thumb_thread,self._download_thread):
+        for job in (self._fetch_thread,self._thumb_thread,self._download_thread,self._update_thread):
             if job:job.cancel()
 
     def done(self,result):

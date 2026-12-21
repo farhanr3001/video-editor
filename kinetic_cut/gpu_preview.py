@@ -38,13 +38,48 @@ def shader_supported(item):
     if abs(item.contrast-1)>.001 and not item.colour_grade:return False
     if item.composite_mode!='Normal':return False
     effects=[e for e in item.effects if e.get('enabled',True)]
-    return all(e.get('name')=='Gaussian Blur' or e.get('category')=='Visual FX' or e.get('name')=='Attach Image' or e.get('name') in CREATIVE_NAMES for e in effects) and sum(e.get('name')=='Gaussian Blur' for e in effects)<=1
+    from .face_filters import NAMES as FACE_NAMES    # tracked face filters are one more shader pass on the clip's own texture
+    return all(e.get('name')=='Gaussian Blur' or e.get('category')=='Visual FX' or e.get('name')=='Attach Image' or e.get('name') in CREATIVE_NAMES or e.get('name') in FACE_NAMES for e in effects) and sum(e.get('name')=='Gaussian Blur' for e in effects)<=1
+
+def legacy_transition(transition):
+    """One of the 25 original transitions, which work inside the clips' own rectangle."""
+    from .legacy_transition_gpu import NAMES
+    return transition.name in NAMES
+
 
 def transition_supported(project,transition):
+    """True when the graphics card can draw this transition in the viewer."""
     from .animated_transitions import ALL_NAMES
-    if transition.name not in ALL_NAMES:return False
+    legacy=legacy_transition(transition)
+    if transition.name not in ALL_NAMES and not legacy:return False
     items=[project.item_by_id(v) for v in (transition.left_item_id,transition.right_item_id) if v]
-    return all(i and not i.muted and shader_supported(i) for i in items)
+    if not items or not all(i and not i.muted and i.role not in ('title','graphic') and shader_supported(i) for i in items):return False
+    if legacy:
+        # Their shader has no turned or tilted rectangle; those rare cuts keep the exact compatibility renderer.
+        for item in items:
+            media=project.media_by_id(item.media_id); t=item.transform
+            if not media or not media.width or not media.height:return False
+            if t.rotation or t.pitch or t.yaw or 'rotation' in item.keyframes:return False
+            if any(e.get('enabled',True) and e.get('category')=='Visual FX' and e.get('subsection')!='Zooms' for e in item.effects):return False
+    return True
+
+
+def legacy_pair_state(project,transition,at):
+    """Uniforms for GpuLegacyTransition.qml and the shared rectangle in project pixels, or None."""
+    from .legacy_transition_gpu import descriptor,sample_geometry
+    from .transitions import apply_easing
+    try:sample=sample_geometry(project,transition,at)
+    except ValueError:return None
+    x,y,w,h,angle,opacity=sample[:6]
+    if abs(angle)>1e-6 or w<=0 or h<=0:return None
+    data=descriptor(transition);width,height=project.settings.width,project.settings.height
+    a,b=(project.item_by_id(v) if v else None for v in (transition.left_item_id,transition.right_item_id))
+    lead=a if a and (transition.progress(at)<.5 or not b) else b or a
+    v=data['params']
+    return dict(mode=data['mode'],progress=apply_easing(transition.progress(at),data['easing']),rect=(x,y,w,h),
+                p1=(*v[:3],0.),p2=(*v[3:],w/max(1e-6,h)),
+                box=(x/width,y/height,w/width,h/height),tint=(*data['colour'],opacity),
+                flags=(float(bool(transition.left_item_id)),float(bool(transition.right_item_id)),w,h),more=(float(sample[15]),float(lead.transform.flip_horizontal),float(lead.transform.flip_vertical),0.))
 
 
 def attach(canvas):
@@ -136,11 +171,12 @@ class GpuPreview(Surface):
         if record:
             record['item'].setProperty('admitted',False);record['retired']=True;record['ready']=False;record['engine']=engine
             if record.get('probe'):record['probe'].active(False)
-    def _texture(self,identifier,image):
+    def _texture(self,identifier,image,plain=False):
         self._used_textures.add(identifier)
         obj=self.layer_images.get(identifier)
         if obj is None:
-            obj=self.create('GpuImage.qml');obj.setProperty('minification',True);self.layer_images[identifier]=obj
+            obj=self.create('GpuImage.qml');obj.setProperty('minification',not plain);self.layer_images[identifier]=obj
+            if plain:obj.setProperty('smooth',False)       # a data table read texel by texel, never filtered
         identity=image.cacheKey()
         if obj.property('_imageIdentity')==identity:return obj
         obj.setProperty('_imageIdentity',identity)
@@ -173,7 +209,9 @@ class GpuPreview(Surface):
             self.layers[key].setProperty('_creativeLayer',creative)
         return self.layers[key]
     def _place(self,key,texture,target,matrix=None,crop=None,item=None,alpha=1.,blur=(0.,0.,1.,1.),z=0):
-        creative=bool(item and any(e.get('name') in CREATIVE_NAMES for e in item.effects))
+        from . import face_filters
+        faces=face_filters.active(item) if item else []
+        creative=bool(item and (faces or any(e.get('name') in CREATIVE_NAMES for e in item.effects)))
         layer=self._layer(key,creative);layer.setVisible(True);layer.setZ(z)
         if creative:
             before=[];after=[];passed=False
@@ -182,6 +220,17 @@ class GpuPreview(Surface):
                 if effect.get('name')=='Gaussian Blur':passed=True
                 if effect.get('name') in CREATIVE_NAMES:
                     data=descriptor(effect,item);data['time']=creative_clock(effect,item,self.canvas.project.playhead)
+                    (after if passed else before).append(data)
+                elif effect.get('name') in face_filters.NAMES:
+                    # Until the face has been tracked the clip simply shows unfiltered: no other route, so no flicker.
+                    project=self.canvas.project;analysis=face_filters.tracked_now(item,project.media_by_id(item.media_id))
+                    if not analysis:face_filters.ask_for_tracking(item.id);continue
+                    data=face_filters.descriptor(effect,item);root=analysis['root']
+                    image=face_filters.map_image(analysis,item.source_time(project.playhead))
+                    data['faceMap']=self._texture(f'facemap:{key}:{len(before)+len(after)}',image,plain=True)
+                    art=face_filters.artwork(effect)
+                    if art:data['faceArt']=self._texture('faceart:'+effect['name']+':'+'/'.join(face_filters.colours(effect).values()),art[0])
+                    data.update(p1=[0,0,0,1],p2=[0,0,0,0],colorA=[1,1,1,1],colorB=[1,1,1,1],mode=0,time=0)
                     (after if passed else before).append(data)
             layer.setProperty('beforeEffects',before);layer.setProperty('afterEffects',after)
         layer.setWidth(max(.01,target.width()));layer.setHeight(max(.01,target.height()))
@@ -267,7 +316,7 @@ class GpuPreview(Surface):
             if original is None or original.role in ('title','graphic'):continue
             elapsed=min(max(0,at-original.start),max(0,original.duration-1/p.settings.fps)) if original.id not in {i.id for i in active.values()} else at-original.start
             shown_item=evaluated(original,elapsed)
-            fx=evaluate_visual_fx(shown_item,elapsed,p.settings.width,p.settings.height)
+            fx=evaluate_visual_fx(shown_item,elapsed,p.settings.width,p.settings.height,p)
             if fx.is_active:
                 shown_item=copy.copy(shown_item);shown_item.transform=copy.copy(shown_item.transform);apply_visual_fx_to_transform(shown_item.transform,fx)
             evaluated_items[original.id]=shown_item
@@ -278,22 +327,35 @@ class GpuPreview(Surface):
             if item.id in getattr(c.window(),'live_compounds',()):self.targets.append((item,self.identity_image,c._layer_rect(item,self.identity_image,frame,False)))
         valid_bounds={i.id for i in active.values()}|legacy_ids|{cap.id for cap in captions}
         self.bounds={key:value for key,value in self.bounds.items() if key[1] in valid_bounds}
-        entries=[];visible_pairs=set()
+        entries=[];visible_pairs=set();shared_rects={}
         for z,track in enumerate(tracks):
             trans=transition_tracks.get(track)
-            if not whole and trans and transition_supported(p,trans):
+            supported=not whole and trans and transition_supported(p,trans)
+            from .legacy_transition_gpu import box_ok
+            state=legacy_pair_state(p,trans,at) if supported and (legacy_transition(trans) or box_ok(p,trans)) else None
+            if supported and (state or not legacy_transition(trans)):
                 from .animated_transitions import descriptor
                 from .transitions import apply_easing
-                pair=self.transition_pairs.get(track)
-                if pair is None:pair=self.create('GpuTransition.qml',self.item('canvas'));self.transition_pairs[track]=pair
-                pair.setVisible(True);pair.setZ(z);pair.setWidth(frame.width());pair.setHeight(frame.height());visible_pairs.add(track)
-                data=descriptor(trans);v=data['params']
-                pair.setProperty('shader',f'../shaders/transition_{data["mode"]}.frag.qsb')
-                pair.setProperty('progress',apply_easing(trans.progress(at),data['easing']))
-                pair.setProperty('p1',QVector4D(*v[:3],0));pair.setProperty('p2',QVector4D(*v[3:],frame.width()/max(1,frame.height())))
+                pair_key=(track,bool(state))
+                pair=self.transition_pairs.get(pair_key)
+                if pair is None:pair=self.create('GpuLegacyTransition.qml' if state else 'GpuTransition.qml',self.item('canvas'));self.transition_pairs[pair_key]=pair
+                pair.setVisible(True);pair.setZ(z);pair.setWidth(frame.width());pair.setHeight(frame.height());visible_pairs.add(pair_key)
+                if state:
+                    pair.setProperty('shader',f'../shaders/transition_{state["mode"]}{"" if legacy_transition(trans) else "_box"}.frag.qsb');pair.setProperty('progress',state['progress'])
+                    for name in ('box','tint','flags','more','p1','p2'):pair.setProperty(name,QVector4D(*state[name]))
+                    scale=frame.width()/p.settings.width;x,y,w,h=state['rect']
+                    # Both clips fill one shared rectangle; the shader blends, wipes and pushes inside it.
+                    shared=QRectF(x*scale,y*scale,w*scale,h*scale)
+                else:
+                    data=descriptor(trans);v=data['params'];shared=None
+                    pair.setProperty('shader',f'../shaders/transition_{data["mode"]}.frag.qsb')
+                    pair.setProperty('progress',apply_easing(trans.progress(at),data['easing']))
+                    pair.setProperty('p1',QVector4D(*v[:3],0));pair.setProperty('p2',QVector4D(*v[3:],frame.width()/max(1,frame.height())))
                 for side,identifier in zip(('outgoing','incoming'),(trans.left_item_id,trans.right_item_id)):
                     item=p.item_by_id(identifier)
-                    if item:entries.append((z,track+'::'+side,item,None,pair.findChild(QQuickItem,side)))
+                    if item:
+                        entries.append((z,track+'::'+side,item,None,pair.findChild(QQuickItem,side)))
+                        if shared:shared_rects['track:'+track+'::'+side]=shared
             else:entries.append((z,track,active.get(track),trans,None))
         for track,pair in self.transition_pairs.items():
             if track not in visible_pairs:pair.setVisible(False)
@@ -328,6 +390,11 @@ class GpuPreview(Surface):
             if record and record['ready']:texture=record['texture']
             elif record:
                 previous=self.last_tracks.get(track)
+                # A clip entering or leaving a transition changes layer, not source: keep holding its own picture
+                # instead of dropping the clip for the frames its seek is still pending.
+                if previous is None and self.last_tracks.get(track.split('::')[0]) is record:previous=record
+                if previous is None and not pair_parent and any(self.last_tracks.get(track+side) is record for side in ('::outgoing','::incoming')):previous=record
+                if previous is record:self.last_tracks[track]=record      # Remembered under the new layer for the next frames.
                 # A pending seek holds the preceding texture. Gaps retire it
                 # below; normal navigation never reuses an earlier frame.
                 if previous:texture=previous['texture']
@@ -347,6 +414,11 @@ class GpuPreview(Surface):
             if record and record['ready']:
                 self.last_tracks[track]=record;used_sources.add(id(record))
             target=local if item.role=='background' else c._layer_rect(item,self.identity_image,local,item.role=='facecam')
+            together=shared_rects.get(key)
+            if together and item.role!='background':
+                # Plain, unmirrored and unmasked: the pair's shader mirrors and rounds the finished transition once.
+                target=together;item=copy.copy(item);item.transform=copy.copy(item.transform);item.transform.shape='rectangle'
+                item.transform.flip_horizontal=item.transform.flip_vertical=False
             crop=item.crop.clamped();uv=QVector4D(crop.x,crop.y,crop.width,crop.height)
             factor=frame.width()/p.settings.width
             blur=[0.,0.,1.,1.]
@@ -380,6 +452,7 @@ class GpuPreview(Surface):
             elapsed=at-item.start;alpha*=item.opacity/100
             if item.fade_in:alpha*=min(1.,max(0.,elapsed/item.fade_in))
             if item.fade_out:alpha*=min(1.,max(0.,(item.duration-elapsed)/item.fade_out))
+            if together:alpha=1.     # The pair's shader applies the clips' blended opacity, as the export does.
             layer=self._place(key,texture,target,matrix,uv,item,alpha,blur,z)
             layer.setParentItem(pair_parent or self.item('canvas'));shown.add(key)
         if not whole and gpu_motion:

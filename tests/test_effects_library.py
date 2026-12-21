@@ -145,7 +145,7 @@ class EffectsLibraryTests(unittest.TestCase):
         self.assertGreater(count,50)
 
     def test_missing_optional_feature_prompts_without_starting_drag(self):
-        self.category('Quality Enhancer');self.settle()
+        self.category('Person / Background');self.settle()   # face filters no longer need this pack: the graphics card tracks them
         with patch('kinetic_cut.feature_packs.available',return_value=False),patch('kinetic_cut.component_ui.offer',return_value=False) as offer,patch('kinetic_cut.workspace.QDrag') as drag:
             self.browser.list.startDrag(Qt.CopyAction)
         offer.assert_called_once();drag.assert_not_called()

@@ -98,7 +98,7 @@ def run(output):
                             image.save(str(out/'failed-full-capture.png'));report['failed_frame']=dict(index=n,frame=[frame.x(),frame.y(),frame.width(),frame.height()],region=[x0,y0,x1,y1],diagnostics=gpu.diagnostics())
                         check('fine-detail region visible',crop.size>100 and float(crop.std())>1.)
                         shown=copy.copy(item);shown.transform=copy.copy(item.transform)
-                        fx=evaluate_visual_fx(shown,at,project.settings.width,project.settings.height);apply_visual_fx_to_transform(shown.transform,fx)
+                        fx=evaluate_visual_fx(shown,at,project.settings.width,project.settings.height,project);apply_visual_fx_to_transform(shown.transform,fx)
                         target=w.preview._layer_rect(shown,QImage(1,1,QImage.Format_RGB32),frame)
                         wait(25);diag=gpu.diagnostics()
                         check('captured scene uses current transform time',abs(diag.get('sampling_time',-1)-at)<1e-6)

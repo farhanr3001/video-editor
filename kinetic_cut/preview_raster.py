@@ -28,50 +28,13 @@ class RasterContext:
         from .chroma import NAMES
         from .vision_effects import active
         from .tracking_effect import active as tracking_active
-        from .enhance import active as enhance_active
         return (item.crop_softness > 0 or item.grayscale or abs(item.brightness) > .001
                 or abs(item.contrast-1) > .001 or abs(item.saturation-1) > .001
-                or item.sharpen > .001 or item.colour_grade or active(item) or tracking_active(item) or enhance_active(item)
+                or item.sharpen > .001 or item.colour_grade or active(item) or tracking_active(item)
                 or any(e.get('enabled',True) and (e.get('name')=='Gaussian Blur'
                        or e.get('name') in MATRICES or e.get('name') in NAMES or e.get('name') in CREATIVE_NAMES) for e in item.effects))
 
 def prepare_layer_image(self, item, layer_source, target, frame_rect):
-    from .enhance import active as enhance_active
-    if enhance_active(item):
-        import copy
-        from pathlib import Path
-        from .enhance import render_frame, range_at
-        at=item.source_time(self.project.playhead)
-        media=self.project.media_by_id(item.media_id)
-        stamps=[]
-        for index,_ in enhance_active(item):
-            record=range_at(self.project,media,item,index,at)
-            try:stamp=(record['key'],(Path(record['root'])/'info.json').stat().st_mtime_ns) if record else None
-            except OSError:stamp=None
-            stamps.append(stamp)
-        tag=('enhance',item.id)
-        key=(layer_source.cacheKey(),repr(item),at,repr(self.project.settings),tuple(stamps),
-             round(target.x()-frame_rect.x(),6),round(target.y()-frame_rect.y(),6),
-             target.width(),target.height(),frame_rect.width(),frame_rect.height(),self.interactive,self.raster_scale)
-        cached=self.effect_cache.get(tag)
-        if cached and cached[0]==key:return cached[1]
-        # Read/blend at the physical display size only when the enhancement is
-        # the final pixel operation. Full-resolution export uses render_frame.
-        last=enhance_active(item)[-1][0]
-        eligible=(not getattr(self,'strict_export',False) and item.role!='background' and not item.crop_softness
-                  and not any(e.get('enabled',True) for e in item.effects[last+1:]))
-        image=QImage()
-        if eligible:
-            from .enhance_preview import frame
-            size=QSize(max(1,math.ceil(abs(target.width())*self.raster_scale)),
-                       max(1,math.ceil(abs(target.height())*self.raster_scale)))
-            image=frame(self.project,media,item,last,at,size)
-        if image.isNull():image=render_frame(self.project,item,layer_source,at,strict=getattr(self,'strict_export',False))
-        baked=copy.copy(item);baked.effects=[];baked.crop=Crop();baked.grayscale=False;baked.brightness=0.;baked.contrast=baked.saturation=1.;baked.sharpen=0.
-        result=prepare_layer_image(self,baked,image,target,frame_rect)
-        if len(self.effect_cache)>=16:self.effect_cache.pop(next(iter(self.effect_cache)))
-        self.effect_cache[tag]=(key,result)
-        return result
     interactive = self.interactive
     # Filter at the actual on-screen layer resolution during motion, not at
     # export resolution. Include viewer zoom and HiDPI; never upscale a source
@@ -174,6 +137,8 @@ def prepare_layer_image(self, item, layer_source, target, frame_rect):
                                          max(1,math.ceil(cropped.height()*scale)),
                                          Qt.KeepAspectRatio, Qt.SmoothTransformation)
         cropped = apply_vision(cropped, item, self.project.media_by_id(item.media_id), item.source_time(self.project.playhead))
+        from .face_filters import apply_reference as apply_face      # stills and the compatibility renderer only; live video is the card's face pass
+        cropped = apply_face(cropped, item, self.project.media_by_id(item.media_id), item.source_time(self.project.playhead))
         if tracking:cropped = apply_tracking(cropped, item, media, source_time, effective_crop(item, media, source_time))
         cropped = apply_stack(cropped, item)
         cropped = grade_image(cropped, item.grayscale, item.brightness, item.contrast, item.saturation, item.sharpen)

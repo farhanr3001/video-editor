@@ -221,20 +221,37 @@ class AssistantConnection(QObject):
         if self.server:self.server.close(); self.server=None
         self.client=''; self.last_seen=0.; self.note('MCP connection stopped.')
     def dispatch(self,name,args):
-        request=dict(name=name,args=args,event=threading.Event(),deadline=time.monotonic()+8,cancelled=False)
+        if name=='apply_edits':return self.apply_edits(args)
+        return self.ask(name,args)
+    def apply_edits(self,args):
+        """Work out a batch on this connection's thread, so the window stays usable meanwhile."""
+        from .assistant_api import GUI_OPS,coerce_numbers
+        args=coerce_numbers('apply_edits',args); operations=args.get('operations')
+        if set(args)-{'revision','operations','timeline_id'} or not {'revision','operations'}<=set(args):return self.ask('apply_edits',args)
+        if isinstance(operations,list) and any(isinstance(op,dict) and op.get('op') in GUI_OPS for op in operations):return self.ask('apply_edits',args)
+        task=self.ask('_begin_edits',args)
+        return self.ask('_finish_edits',dict(task=self.api.prepare_edits(task)))
+    def ask(self,name,args):
+        request=dict(name=name,args=args,event=threading.Event(),deadline=time.monotonic()+8,cancelled=False,started=False)
         with self.lock:self.pending.append(request)
         self.requested.emit(request)
         if not request['event'].wait(10):
-            request['cancelled']=True
             with self.lock:
-                if request in self.pending:self.pending.remove(request)
-            raise TimeoutError('Editor is busy. Request expired; inspect state before retrying.')
+                started=request['started']
+                if not started:
+                    request['cancelled']=True
+                    if request in self.pending:self.pending.remove(request)
+            # Work that has begun will land: wait for its real answer instead of reporting a failure.
+            if not started:raise TimeoutError('Editor is busy. Nothing was changed; try again in a moment.')
+            if not request['event'].wait(100):raise TimeoutError('The editor is still working on this request. Inspect state before retrying.')
         if request.get('error'):raise ValueError(request['error'])
         return request.get('result')
     @Slot(object)
     def execute(self,request):
         try:
-            if request['cancelled'] or time.monotonic()>request['deadline']:raise TimeoutError('Request expired before execution')
+            with self.lock:
+                if request['cancelled'] or time.monotonic()>request['deadline']:raise TimeoutError('Editor is busy. Nothing was changed; try again in a moment.')
+                request['started']=True
             self.last_seen=time.time()
             if request['name']=='_connected':
                 self.client=str(request['args']['client'])[:100]; self.note('Handshake received from '+self.client); request['result']={}
@@ -242,7 +259,11 @@ class AssistantConnection(QObject):
                 # Stateless clients can reuse their tool list after the editor
                 # restarts. A valid authenticated request also verifies access.
                 if not self.client:self.client='MCP client'
-                self.note(request['name']); request['result']={} if request['name']=='_activity' else self.api.dispatch(request['name'],request['args'])
+                name,args=request['name'],request['args']
+                if name=='_finish_edits':request['result']=self.api.finish_edits(**args)
+                else:
+                    self.note(name.replace('_begin_edits','apply_edits'))
+                    request['result']={} if name=='_activity' else self.api.begin_edits(**args) if name=='_begin_edits' else self.api.dispatch(name,args)
         except Exception as error:
             request['error']=str(error); self.note('Request failed: '+str(error)[:250])
         finally:

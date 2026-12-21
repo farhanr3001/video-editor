@@ -5,6 +5,7 @@ stack. They return two sampling coordinates and an incoming-image weight.
 No wall-clock randomness: the same timestamp always gives the same picture.
 """
 import math
+from .finishing_effects import expr as E_
 from .finishing_effects import (E,ref,node,sin,cos,floor,abs_,sqrt,minimum,maximum,
     clamp,mix,power,fract,choose,gt,smooth,hash_noise,emit)
 
@@ -14,25 +15,48 @@ CATEGORIES={
  'Geometric Reveals':['Circle Iris','Diamond Iris','Star Iris','Venetian Blinds','Chevron Sweep','Diagonal Sweep','Hexagon Reveal','Pinwheel'],
 }
 NAMES=tuple(n for group in CATEGORIES.values() for n in group)
-# Extra transitions are rendered by the exact CPU path (preview and export). They are deliberately NOT in NAMES, because
-# NAMES index the compiled GPU shader/native modes. Adding them to the shader build needs a native rebuild.
+# Extra transitions have their own shader modes (50 and up) in the viewer and in the native exporter. They are deliberately
+# NOT in NAMES, because NAMES index modes 1-24. A new one needs scripts/build_transition_shaders.py and a native rebuild.
 EXTRA_CATEGORIES={
  'Motion & Camera':['Elastic Push','Parallax Slide','Squeeze Slide','Stripe Slide','Barn Doors','Vertical Collapse','Card Flip','Page Peel','Spin Zoom','Zoom Punch','Camera Shake Cut'],
  'Cuts & Reveals':['Glitch Slice','Strobe Cut','Spiral Wipe','Checkerboard Zoom','Random Bars','Ink Bleed'],
 }
 EXTRA_NAMES=tuple(n for group in EXTRA_CATEGORIES.values() for n in group)
-ALL_NAMES=NAMES+EXTRA_NAMES
-EXTRA_MODE_BASE=50  # modes 1-24 are the paired transitions, 25-49 the legacy native ones
+# The 25 original transitions, modes 25-49 in this order. Until 20 December 2026 they were hand-written three times
+# (a QPainter version, a viewer shader and a native shader) as placeholders: Blur Dissolve had no blur, Pixelate no
+# pixels, Whip Pan was a zoom through black, and Cross Dissolve dimmed in the middle. They are now maps like the rest,
+# so one definition draws the viewer, the export and the compatibility picture.
+CLASSIC_NAMES=('Cross Dissolve','Dip to Color / White Flash','Dip to Black','Blur Dissolve','Additive Dissolve','Smooth Dissolve',
+ 'Wipe Left','Wipe Right','Wipe Up','Wipe Down','Split Wipe','Clock Wipe','Push Left (Swipe)','Push Right (Swipe)',
+ 'Push Up (Swipe)','Push Down (Swipe)','Slide In','Slide Out','Zoom In (Whoosh)','Whip Pan Transition','Digital Glitch',
+ 'RGB Split Glitch','Film Roll','Lens Flare Flash','Pixelate')
+# Transitions that uncover the next clip through a moving shape; see the note in graph().
+LIT_REVEALS=('Wipe Left','Wipe Right','Wipe Up','Wipe Down','Split Wipe','Clock Wipe','Wave Sweep','Pixel Dissolve',
+ 'Circle Iris','Diamond Iris','Star Iris','Venetian Blinds','Chevron Sweep','Diagonal Sweep','Hexagon Reveal','Pinwheel',
+ 'Strobe Cut','Spiral Wipe','Checkerboard Zoom','Random Bars','Ink Bleed')
+CLASSIC_MODE_BASE=25
+ALL_NAMES=NAMES+EXTRA_NAMES            # the whole-frame transitions
+MAPPED_NAMES=ALL_NAMES+CLASSIC_NAMES    # everything defined as a map in this module
+EXTRA_MODE_BASE=50  # modes 1-24 are the paired transitions, 25-49 the original ones, 50 and up the extras
 def mode_of(name):
+    if name in CLASSIC_NAMES:return CLASSIC_MODE_BASE+CLASSIC_NAMES.index(name)
     return NAMES.index(name)+1 if name in NAMES else EXTRA_MODE_BASE+EXTRA_NAMES.index(name)
-def native_names():
-    """Transitions the compiled native exporter can render. The extras count only once gpu_export.dll has been rebuilt with their
-    HLSL; scripts/build_gpu_export.ps1 records the highest supported mode in assets/native/gpu_export.modes."""
+def _native_build():
+    """(highest mode, shader generation) of the compiled exporter, from assets/native/gpu_export.modes."""
     try:
         from .icons import resource_path
-        limit=int(resource_path('assets','native','gpu_export.modes').read_text().strip())
-    except (OSError,ValueError,ImportError):limit=EXTRA_MODE_BASE-1
+        parts=resource_path('assets','native','gpu_export.modes').read_text().split()
+        return int(parts[0]),int(parts[1]) if len(parts)>1 else 1
+    except (OSError,ValueError,ImportError,IndexError):return EXTRA_MODE_BASE-1,1
+def native_names():
+    """Whole-frame transitions the compiled native exporter can render. The extras count only once gpu_export.dll has been
+    rebuilt with their HLSL; scripts/build_gpu_export.ps1 records the highest supported mode in assets/native/gpu_export.modes."""
+    limit=_native_build()[0]
     return NAMES+tuple(n for n in EXTRA_NAMES if mode_of(n)<=limit)
+def classic_native_names():
+    """The original transitions, once the exporter holds their generated shaders (generation 2; an older DLL has
+    different shaders under the same mode numbers, so those exports take the compatibility route)."""
+    return CLASSIC_NAMES if _native_build()[1]>=2 else ()
 DESCRIPTIONS=dict(zip(NAMES,[
  'A flowing wave sweeps the next shot into view.',
  'Concentric water ripples bend both shots through the cut.',
@@ -122,10 +146,52 @@ def values(properties):
 def defaults(name):
  return dict(easing='Ease In-Out',**{r[0]:r[4] for r in BASE})
 
+DIRECTIONS={'Left':(1,0),'Right':(-1,0),'Up':(0,1),'Down':(0,-1),'Horizontal':(1,0),'Vertical':(0,1)}
+def _number(properties,key,default,lo,hi):
+ try:value=float((properties or {}).get(key,default))
+ except (ValueError,TypeError,OverflowError):value=default
+ return min(hi,max(lo,value)) if math.isfinite(value) else default
+def _colour(text,default):
+ text=str(text or default).strip().lstrip('#')
+ if len(text)==3:text=''.join(c*2 for c in text)
+ try:return tuple(int(text[n:n+2],16)/255 for n in (0,2,4)) if len(text)>=6 else _colour(default,default)
+ except ValueError:return _colour(default,default)
+def classic_values(name,properties):
+ """The six map parameters of an original transition, from the properties its panel has always shown.
+
+ Slots: 0 strength, 1 count or softness, 2 seed, 3 and 4 direction, 5 an on/off option."""
+ p=properties or {};n=lambda key,default,lo,hi:_number(p,key,default,lo,hi)
+ dx,dy=DIRECTIONS.get(p.get('direction'),DIRECTIONS['Horizontal' if name=='Split Wipe' else 'Left'])
+ for word,vector in (('Left',(1,0)),('Right',(-1,0)),('Up',(0,1)),('Down',(0,-1))):
+  if name.startswith(('Wipe '+word,'Push '+word)):dx,dy=vector
+ strength,count,option=1.,8.,0.
+ if name=='Blur Dissolve':strength=n('blur_radius',24,0,200)/600
+ elif 'Dip' in name:strength=n('intensity',1,0,3)
+ elif 'Wipe' in name:count=n('feather',10 if name!='Clock Wipe' else 5,0,200)/800;strength=n('intensity',1,0,3)
+ elif name.startswith('Push'):option=float(bool(p.get('motion_blur',True)))
+ elif name=='Slide In':option=float(bool(p.get('shadow',True)))
+ elif name=='Zoom In (Whoosh)':strength=n('zoom_scale',2.5,1,8);option=float(bool(p.get('motion_blur',True)))
+ elif name=='Whip Pan Transition':strength=n('blur_strength',30,0,100)/100
+ elif name=='Digital Glitch':strength=n('glitch_strength',.8,0,2);count=round(n('slice_count',8,2,32))
+ elif name=='RGB Split Glitch':strength=n('offset_px',16,0,120)/600;option=float(bool(p.get('shake',True)))
+ elif name=='Film Roll':count=round(n('rolls',1,1,4))
+ elif name=='Lens Flare Flash':strength=n('intensity',1,0,3)
+ elif name=='Pixelate':count=max(4.,640/n('max_pixel_size',32,2,160))
+ return [strength,count,0.,float(dx),float(dy),option]
+def colour_of(transition):
+ """The flat colour a transition mixes or adds in: dip colour, flare colour, the film frame line, a slide's shadow."""
+ name=transition.name;p=transition.properties or {}
+ if name=='Dip to Color / White Flash':return _colour(p.get('color'),'#ffffff')
+ if name=='Dip to Black':return _colour(p.get('color'),'#000000')
+ if name=='Lens Flare Flash':return _colour(p.get('color') or p.get('flare_color'),'#fffaee')
+ if name=='Film Roll':return (10/255,10/255,12/255)
+ return (1.,1.,1.) if name in LIT_REVEALS else (0.,0.,0.)
+def parameters(transition):
+ return classic_values(transition.name,transition.properties) if transition.name in CLASSIC_NAMES else values(transition.properties)
+
 def descriptor(transition):
- assert transition.name in ALL_NAMES
- from .transitions import apply_easing
- return dict(mode=mode_of(transition.name),params=values(transition.properties),
+ assert transition.name in MAPPED_NAMES
+ return dict(mode=mode_of(transition.name),params=parameters(transition),colour=list(colour_of(transition)),
              easing=(transition.properties or {}).get('easing','Ease In-Out'))
 
 U,V,T=ref('u'),ref('v'),ref('t')
@@ -171,7 +237,7 @@ def extra(name):
  elif name=='Zoom Punch':
   za=1+T*T*amount*4;zb=1+(1-T)*(1-T)*amount*4;au=cx+(U-cx)/za;av=cy+(V-cy)/za;bu=cx+(U-cx)/zb;bv=cy+(V-cy)/zb;w=smooth(.47,.53,T)
  elif name=='Camera Shake Cut':
-  shake=amount*.04*peak;ju=shake*sin(T*detail*9+seed);jv=shake*sin(T*detail*11+2+seed);au=U+ju;av=V+jv;bu=U+ju;bv=V+jv;w=smooth(.47,.53,T)
+  shake=amount*.075*peak;ju=shake*sin(T*detail*9+seed);jv=shake*sin(T*detail*11+2+seed);au=U+ju;av=V+jv;bu=U+ju;bv=V+jv;w=smooth(.47,.53,T)
  elif name=='Glitch Slice':
   band=floor(V*detail*3);off=(noise(band,floor(T*14)+seed)-.5)*amount*.5*peak;au=U+off;bu=U+off
   edge=noise(band,seed+7)*.6+.2;w=smooth(edge-.02,edge+.02,T)
@@ -188,6 +254,60 @@ def extra(name):
   px=U*ASPECT*detail*.5;py=V*detail*.5;field=vnoise(px,py)*.6+vnoise(px*2.3+seed,py*2.3)*.4;w=reveal(field,.03+.04*amount)
  return au,av,bu,bv,w
 
+def classic(name):
+ """Map and finishing terms of an original transition.
+
+ Besides the two sampling places and the incoming weight, a map may give: `keep`, the outgoing weight when it is not
+ 1 - weight; `tint`, how far to mix the flat colour in; `glow`, how much of it to add; `split`, a red/blue sideways
+ split; and a blur per side as (kind, x, y) with kind 'disc', 'line' or 'zoom'."""
+ strength,count,seed,dx,dy,option=P;peak=sin(T*PI);x=(U-.5)*ASPECT;y=V-.5
+ au,av,bu,bv,w=U,V,U,V,T;more={}
+ def wipe(threshold,soft):return smooth(threshold-soft,threshold+soft,T*(1+2*soft)-soft)   # nothing shows at 0, all of it at 1
+ if name=='Smooth Dissolve':w=smooth(0,1,T)
+ elif name=='Additive Dissolve':more['keep']=clamp(2-2*T);w=clamp(2*T)   # both at full strength in the middle: a bright bloom
+ elif name=='Blur Dissolve':
+  w=smooth(.3,.7,T);radius=peak*strength;more['blur_a']=more['blur_b']=('disc',radius,radius*ASPECT)
+ elif name in ('Dip to Color / White Flash','Dip to Black'):w=choose(gt(T,.5),1,0);more['tint']=(1-abs_(2*T-1))*strength
+ elif name in ('Wipe Left','Wipe Right','Wipe Up','Wipe Down'):
+  along=(U-.5)*dx+(V-.5)*dy+.5;w=wipe(1-along,count+.002)   # 'Left': the edge travels left, so the right side arrives first
+ elif name=='Split Wipe':w=wipe(abs_((U-.5)*dx+(V-.5)*dy)*2,count+.002)
+ elif name=='Clock Wipe':
+  turn=atan(x,0-y)/(2*PI);w=wipe(turn+choose(gt(0,turn),1,0),count+.002)
+ elif name.startswith('Push') or name=='Whip Pan Transition':
+  whip=name=='Whip Pan Transition';s=smooth(0,1,T) if whip else T
+  au=U+s*dx;av=V+s*dy;bu=au-dx;bv=av-dy
+  # The two pictures sit side by side as one strip: each gives nothing outside itself, so adding them samples the strip,
+  # and a streak across the seam blends one into the other instead of into black.
+  w=E_(1);more['keep']=E_(1);more['open']=True
+  streak=peak*(strength*.3 if whip else option*.035);more['blur_a']=more['blur_b']=('line',streak*dx,streak*dy)
+ elif name=='Slide In':
+  bu=U-(1-T)*dx;bv=V-(1-T)*dy;w=inside(bu,bv);more['open']=True
+  gap=(.5-T)-((U-.5)*dx+(V-.5)*dy)      # distance in front of the arriving picture's leading edge
+  more['tint']=(1-smooth(0,.04,gap))*(1-w)*.45*option*smooth(0,.06,T)
+ elif name=='Slide Out':au=U+T*dx;av=V+T*dy;w=1-inside(au,av);more['open']=True
+ elif name=='Zoom In (Whoosh)':
+  za=1+T*T*(strength-1)*1.6;zb=1+(1-T)*(1-T)*(strength-1)*1.6
+  au=.5+(U-.5)/za;av=.5+(V-.5)/za;bu=.5+(U-.5)/zb;bv=.5+(V-.5)/zb;w=smooth(.38,.62,T)
+  more['blur_a']=more['blur_b']=('zoom',peak*.45*option,0)
+ elif name=='Digital Glitch':
+  rows=maximum(2,count);cols=maximum(2,floor(rows*ASPECT*.6));tick=floor(T*14)
+  shove=(noise(floor(V*rows),tick)-.5)*strength*.22*peak;au=fract(U+shove);bu=au
+  block=noise(floor(U*cols),floor(V*rows*2)+tick*3)*.5+.25;w=smooth(block-.03,block+.03,T);more['split']=peak*.012*strength
+ elif name=='RGB Split Glitch':
+  shake=option*.018*peak*sin(T*61);au=U+shake;bu=U+shake;av=V+shake*.4*cos(T*47);bv=av
+  w=smooth(.42,.58,T);more['split']=peak*strength
+ elif name=='Film Roll':
+  roll=fract(T*2*count);av=fract(V-roll);bv=av;w=choose(gt(T,.5),1,0)
+  more['tint']=(1-smooth(.012,.02,abs_(V-roll)))*smooth(0,.03,T)*smooth(0,.03,1-T)
+ elif name=='Lens Flare Flash':
+  w=smooth(.35,.65,T);thin=y/(.012+.03*peak);streak=1/(1+thin*thin);bloom=1/(1+(x*x+y*y)*28)
+  more['glow']=strength*(peak*peak*(.9*streak+.6*bloom)+power(peak,6)*.55)
+ elif name=='Pixelate':
+  cells=minimum(4000,count/maximum(.01,peak*peak));rows=maximum(1,cells/ASPECT)
+  au=(floor(U*cells)+.5)/cells;av=(floor(V*rows)+.5)/rows;bu=au;bv=av;w=smooth(.4,.6,T)
+ return au,av,bu,bv,w,more
+
+FINISH=('keep','tint','glow','split')
 def graph(name):
  amount,detail,seed,cx,cy,angle=P
  x=(U-cx)*ASPECT;y=V-cy;r=sqrt(x*x+y*y+.00000001);a=atan(y,x)
@@ -291,25 +411,72 @@ def graph(name):
   w=reveal(noise(owner_x,owner_y),.025)
  elif name=='Pinwheel':w=reveal(fract((a+turn)/(2*PI)*maximum(2,floor(detail*.5))),.015+.025*amount)
  if name in EXTRA_NAMES:au,av,bu,bv,w=extra(name)
+ if name in CLASSIC_NAMES:au,av,bu,bv,w,MORE[name]=classic(name)
+ if name in LIT_REVEALS:
+  # A reveal only uncovers the next clip, so between two cuts of one camera shot nothing seemed to happen. The
+  # uncovered part now arrives lit and settles, and a soft edge carries a line of light: the sweep itself shows.
+  lit=clamp(w);strength=P[0] if name in CLASSIC_NAMES else 1
+  MORE.setdefault(name,{})['glow']=strength*(lit*(1-lit)*1.3+lit*(1-T)*(1-T)*.2)
+  # A strobe has no edge: each flash of the next clip is simply brighter, fading over the run.
+  if name=='Strobe Cut':MORE[name]['glow']=lit*smooth(0,.25,1-T)*.4
  # Enforce exact endpoints independently of every spatial mask/soft edge.
  w=choose(gt(T,.999999),1,choose(gt(.000001,T),0,w))
  au=choose(gt(.000001,T),U,au);av=choose(gt(.000001,T),V,av)
  bu=choose(gt(T,.999999),U,bu);bv=choose(gt(T,.999999),V,bv)
  return (au,av,bu,bv,clamp(w))
 
-GRAPHS={n:graph(n) for n in ALL_NAMES}
+MORE={}
+GRAPHS={n:graph(n) for n in MAPPED_NAMES}
+def terms(name):
+ """Every expression a transition needs, as (key, expression): the five map values, then its finishing terms."""
+ more=MORE.get(name,{});out=list(zip(('au','av','bu','bv','weight'),GRAPHS[name]))
+ out+=[(key,more[key]) for key in FINISH if key in more]
+ for side in ('blur_a','blur_b'):
+  if side in more:out+=[(side+'_x',E_(more[side][1])),(side+'_y',E_(more[side][2]))]
+ return out
+def blur_kind(name,side):
+ spec=MORE.get(name,{}).get('blur_'+side);return spec[0] if spec else ''
 
+LOCALS=dict(keep='gainA',tint='tintAmount',glow='glowAmount',split='split')   # shader variable of each finishing term
+TAPS=24   # an even spiral over the disc: enough that a wide blur reads as blur, not as ghost copies
+DISC=tuple((math.sqrt((n+.5)/TAPS)*math.cos(n*2.39996323),math.sqrt((n+.5)/TAPS)*math.sin(n*2.39996323)) for n in range(TAPS))
 def shader_map(name,backend):
- graph=GRAPHS[name];bindings={};lines=[]
+ """Shader statements that set uvA, uvB, weight and any finishing terms (gainA, tint, glow, split, blurA, blurB)."""
+ graph=[e for _,e in terms(name)];keys=[k for k,_ in terms(name)];bindings={};lines=[]
  def bind(e):
   if e.op in ('const','ref') or e in bindings:return
   for child in e.args:bind(child)
   code=emit(e,backend,bindings=bindings);key='t'+str(len(bindings));bindings[e]=key
   lines.append(('bool' if e.op=='gt' else 'float')+' '+key+'='+code+';')
  for e in graph:bind(e)
- outputs=[emit(e,backend,bindings=bindings) for e in graph]
+ outputs=dict(zip(keys,(emit(e,backend,bindings=bindings) for e in graph)))
  vector='vec2' if backend=='glsl' else 'float2'
- lines+=['uvA='+vector+'('+','.join(outputs[:2])+');','uvB='+vector+'('+','.join(outputs[2:4])+');','weight='+outputs[4]+';']
+ lines+=['uvA='+vector+'('+outputs['au']+','+outputs['av']+');','uvB='+vector+'('+outputs['bu']+','+outputs['bv']+');','weight='+outputs['weight']+';']
+ lines+=[LOCALS[key]+'='+outputs[key]+';' for key in FINISH if key in outputs]
+ lines+=['blur'+side.upper()+'='+vector+'('+outputs['blur_'+side+'_x']+','+outputs['blur_'+side+'_y']+');' for side in 'ab' if 'blur_'+side+'_x' in outputs]
+ return '\n'.join(lines)
+
+def shader_finish(name,backend):
+ """Statements that sample both pictures at the mapped places and blend them into `c` (premultiplied).
+
+ SA and SB sample inside the clips' shared box. The same steps are in composite() below for the processor."""
+ vector='vec2' if backend=='glsl' else 'float2';four='vec4' if backend=='glsl' else 'float4';three='vec3' if backend=='glsl' else 'float3'
+ more=MORE.get(name,{});mixer='mix' if backend=='glsl' else 'lerp'
+ def taps(side):
+  s=('S' if more.get('open') else 'C')+side.upper();at='uv'+side.upper();blur='blur'+side.upper();kind=blur_kind(name,side)
+  def one(place):
+   if 'split' not in more:return f'{s}({place})'
+   return f'splitTap({s}({place}+{vector}(split,0.)),{s}({place}),{s}({place}-{vector}(split,0.)))'
+  if kind=='disc':return '('+'+'.join(one(f'{at}+{blur}*{vector}({x:.5f},{y:.5f})') for x,y in DISC)+')/'+str(TAPS)+'.'
+  if kind=='line':return '('+'+'.join(one(f'{at}+{blur}*{k/4:.3f}') for k in range(-4,5))+')/9.'
+  if kind=='zoom':return '('+'+'.join(one(f'{vector}(.5,.5)+({at}-{vector}(.5,.5))*(1.-{blur}.x*{k/8:.4f})') for k in range(8))+')/8.'
+  return one(at)
+ lines=[f'{four} ca={taps("a")};',f'{four} cb={taps("b")};',
+        f'{four} c=ca*'+('gainA' if 'keep' in more else '(1.-weight)')+'+cb*weight;']
+ if 'keep' in more:lines.append(f'c=min(c,{four}(1.,1.,1.,1.));')
+ if 'tint' in more or 'glow' in more:lines.append('float cover=max(SA(uv).a,SB(uv).a);')
+ if 'tint' in more:lines.append(f'c={mixer}(c,{four}(flatColour*cover,cover),clamp(tintAmount,0.,1.));')
+ if 'glow' in more:lines+=[f'c.rgb=min(c.rgb+flatColour*glowAmount*cover,{three}(cover,cover,cover));','c.a=max(c.a,cover*min(1.,glowAmount));']
  return '\n'.join(lines)
 
 def maps(name,width,height,params,progress,row_start=0,row_count=None):
@@ -323,7 +490,8 @@ def maps(name,width,height,params,progress,row_start=0,row_count=None):
   seen.add(e)
   if e.op in ('const','ref'):return
   for child in e.args:uses[child]=uses.get(child,0)+1;visit(child)
- for e in GRAPHS[name]:uses[e]=uses.get(e,0)+1;visit(e)
+ wanted=[e for _,e in terms(name)]
+ for e in wanted:uses[e]=uses.get(e,0)+1;visit(e)
  def release(e):
   uses[e]-=1
   if uses[e]==0:cache.pop(e,None)
@@ -341,7 +509,7 @@ def maps(name,width,height,params,progress,row_start=0,row_count=None):
    for child in e.args:release(child)
   cache[e]=r;return r
  out=[]
- for e in GRAPHS[name]:out.append(np.broadcast_to(run(e),(rows,width)));release(e)
+ for e in wanted:out.append(np.broadcast_to(run(e),(rows,width)));release(e)
  return out
 
 def composite(a,b,transition,progress,size):
@@ -360,11 +528,39 @@ def composite(a,b,transition,progress,size):
   if image is None or image.isNull():return np.zeros((h,w,4),np.float32)
   image=image.scaled(w,h,Qt.IgnoreAspectRatio,Qt.SmoothTransformation).convertToFormat(QImage.Format_RGBA8888_Premultiplied)
   return np.frombuffer(image.constBits(),np.uint8).reshape(h,image.bytesPerLine())[:,:w*4].reshape(h,w,4).astype(np.float32)
+ open_edges=bool(MORE.get(transition.name,{}).get('open'))
  def sample(data,u,v):
+  if open_edges:
+   out=held(data,u,v);out[(u<0)|(u>1)|(v<0)|(v>1)]=0;return out
+  return held(data,u,v)
+ def held(data,u,v):
   x=np.clip(u*w-.5,0,w-1);y=np.clip(v*h-.5,0,h-1);x0=np.floor(x).astype(np.int32);y0=np.floor(y).astype(np.int32);x1=np.minimum(x0+1,w-1);y1=np.minimum(y0+1,h-1);fx=(x-x0.astype(np.float32))[...,None];fy=(y-y0.astype(np.float32))[...,None]
   return (data[y0,x0]*(1-fx)+data[y0,x1]*fx)*(1-fy)+(data[y1,x0]*(1-fx)+data[y1,x1]*fx)*fy
- source_a,source_b=pixels(a),pixels(b);result=np.empty((h,w,4),np.uint8);params=values(transition.properties)
+ source_a,source_b=pixels(a),pixels(b);result=np.empty((h,w,4),np.uint8);name=transition.name;params=parameters(transition)
+ keys=[k for k,_ in terms(name)];flat=np.array(colour_of(transition),np.float32)*255
+ def taps(data,u,v,side,got):
+  # The same sample pattern as shader_finish(): a disc, a line, a zoom streak, optionally with red and blue pulled apart.
+  def one(pu,pv):
+   if 'split' not in got:return sample(data,pu,pv)
+   centre=sample(data,pu,pv);out=centre.copy();out[...,0]=sample(data,pu+got['split'],pv)[...,0];out[...,2]=sample(data,pu-got['split'],pv)[...,2]
+   out[...,3]=np.maximum(out[...,3],np.maximum(out[...,0],out[...,2]));return out
+  kind=blur_kind(name,side)
+  if not kind:return one(u,v)
+  bx,by=got['blur_'+side+'_x'],got['blur_'+side+'_y']
+  if kind=='disc':return sum(one(u+bx*x,v+by*y) for x,y in DISC)/TAPS
+  if kind=='line':return sum(one(u+bx*(k/4),v+by*(k/4)) for k in range(-4,5))/9
+  return sum(one(.5+(u-.5)*(1-bx*(k/8)),.5+(v-.5)*(1-bx*(k/8))) for k in range(8))/8
  for start in range(0,h,64):
-  count=min(64,h-start);ua,va,ub,vb,m=maps(transition.name,w,h,params,phase,start,count)
-  result[start:start+count]=np.clip(np.floor(sample(source_a,ua,va)*(1-m[...,None])+sample(source_b,ub,vb)*m[...,None]+.5),0,255).astype(np.uint8)
+  count=min(64,h-start);got=dict(zip(keys,maps(name,w,h,params,phase,start,count)));m=got['weight'][...,None]
+  ca=taps(source_a,got['au'],got['av'],'a',got);cb=taps(source_b,got['bu'],got['bv'],'b',got)
+  c=ca*(got['keep'][...,None] if 'keep' in got else 1-m)+cb*m
+  if 'keep' in got:c=np.minimum(c,255)
+  if 'tint' in got or 'glow' in got:
+   plain_u=(np.arange(w,dtype=np.float32)[None,:]+.5)/w+np.zeros((count,1),np.float32);plain_v=(np.arange(start,start+count,dtype=np.float32)[:,None]+.5)/h+np.zeros((1,w),np.float32)
+   cover=np.maximum(held(source_a,plain_u,plain_v)[...,3],held(source_b,plain_u,plain_v)[...,3])[...,None]/255
+  if 'tint' in got:
+   amount=np.clip(got['tint'],0,1)[...,None];c=c+(np.concatenate([flat*cover,cover*255],axis=-1)-c)*amount
+  if 'glow' in got:
+   glow=got['glow'][...,None];c[...,:3]=np.minimum(c[...,:3]+flat*glow*cover,cover*255);c[...,3:]=np.maximum(c[...,3:],cover*255*np.minimum(1,glow))
+  result[start:start+count]=np.clip(np.floor(c+.5),0,255).astype(np.uint8)
  return QImage(result.data,w,h,w*4,QImage.Format_RGBA8888_Premultiplied).copy()
