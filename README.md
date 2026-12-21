@@ -6,7 +6,7 @@ with GPU acceleration on supported hardware. Your projects and media stay local.
 
 **[Download for Windows](https://github.com/farhanr3001/video-editor/releases/latest)**
 
-![Kinetic Cut's current editor with a video preview, captions, layered clips and the Inspector](docs/screenshots/editor-default.png)
+![Kinetic Cut editing a vertical NoPixel stream clip: webcam and gameplay layers, word-by-word captions, the timeline and the Inspector](docs/screenshots/editor-default.png)
 
 ## Made for editing
 
@@ -21,6 +21,21 @@ with GPU acceleration on supported hardware. Your projects and media stay local.
 - **Reusable media.** Keep favourite assets in Power Bins across projects.
 - **Export your way.** Choose your resolution, aspect ratio and frame rate, then
   queue exports from any timeline. Hardware encoding is available where supported.
+
+## Captions in your style
+
+Generate captions locally, a few words at a time, then pick a template or set the
+font, colours, glow and animation yourself. The preview shows the result as you go.
+
+![Auto Caption Style with the Impact template: green text with glow, two words per caption](docs/screenshots/caption-style.png)
+
+## Post to your socials
+
+**Socials Linking** connects YouTube, TikTok, Instagram, Facebook and X through
+their official sign-in. Post or schedule an export straight from the editor, and
+follow views and likes in **Analytics**.
+
+![Social Accounts window with YouTube, TikTok, Instagram, Facebook and X](docs/screenshots/social-accounts.png)
 
 ## More room for your timeline
 
