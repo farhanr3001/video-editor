@@ -16,9 +16,11 @@ class LibraryCommand(QToolButton):
         option=QStyleOptionToolButton(); self.initStyleOption(option)
         icon=QIcon(self.icon()); option.icon=QIcon(); option.text=''
         painter=QStylePainter(self); painter.drawComplexControl(QStyle.CC_ToolButton,option)
-        icon.paint(painter,QRect((self.width()-18)//2,9,18,18),mode=QIcon.Normal if self.isEnabled() else QIcon.Disabled)
-        painter.setFont(self.font()); painter.setPen(self.palette().color(QPalette.Active if self.isEnabled() else QPalette.Disabled,QPalette.ButtonText))
-        painter.drawText(QRect(4,30,self.width()-8,self.height()-32),Qt.AlignHCenter|Qt.AlignVCenter|Qt.TextWordWrap,self.text())
+        painter.setFont(self.font()); area=QRect(4,0,self.width()-8,self.height())
+        text=painter.boundingRect(area,Qt.AlignHCenter|Qt.TextWordWrap,self.text()).height(); top=max(3,(self.height()-18-4-text)//2)
+        icon.paint(painter,QRect((self.width()-18)//2,top,18,18),mode=QIcon.Normal if self.isEnabled() else QIcon.Disabled)
+        painter.setPen(self.palette().color(QPalette.Active if self.isEnabled() else QPalette.Disabled,QPalette.ButtonText))
+        painter.drawText(QRect(4,top+22,self.width()-8,self.height()-top-22),Qt.AlignHCenter|Qt.AlignTop|Qt.TextWordWrap,self.text())
 
 class LibraryPanel(QWidget):
     tabs = (('Media', 'image-plus'), ('Effects', 'wand-sparkles'))
@@ -29,13 +31,13 @@ class LibraryPanel(QWidget):
         self.active = 'Media'
         layout = QVBoxLayout(self); layout.setContentsMargins(0, 0, 0, 0); layout.setSpacing(0)
         bar = QWidget(); self.header = bar; bar.setFixedHeight(HEADER_HEIGHT)
-        row = QHBoxLayout(bar); row.setContentsMargins(4, 0, 4, 0); row.setSpacing(1)
+        row = QHBoxLayout(bar); row.setContentsMargins(6, 6, 6, 6); row.setSpacing(5)
         self.group = QButtonGroup(self); self.buttons = {}
         for name, icon in self.tabs:
             button = QToolButton(); button.setText(name); button.setIcon(lucide_icon(icon))
             button.setIconSize(QSize(18, 18)); button.setToolButtonStyle(Qt.ToolButtonTextUnderIcon)
             button.setCheckable(True); button.setProperty('panelToggle', True)
-            button.setFixedHeight(HEADER_HEIGHT)
+            button.setFixedHeight(HEADER_HEIGHT - 12)
             button.setProperty('iconName', icon)
             button.setMinimumWidth(max(62, button.fontMetrics().horizontalAdvance(name)+28))
             button.setToolTip('Browse '+name.lower()); row.addWidget(button)

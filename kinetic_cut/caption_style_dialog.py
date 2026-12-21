@@ -514,8 +514,8 @@ class CaptionStyleDialog(QDialog):
         self.refresh()
 
     def reset_defaults(self):
-        self.base = CaptionStyle()
-        self.on_template_selected({'id':'none','is_none':True})
+        from .caption_templates import CAPTION_TEMPLATES_BY_ID
+        self.on_template_selected(CAPTION_TEMPLATES_BY_ID['impact'])
         self.words.setValue(3)
         self.censor.setChecked(False)
         self.remove_periods.setChecked(False)

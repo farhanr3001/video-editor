@@ -4,7 +4,7 @@ import unittest
 from pathlib import Path
 
 from kinetic_cut.exporter import write_ass
-from kinetic_cut.model import Caption, Crop, MediaItem, Project, make_vertical_group, uid
+from kinetic_cut.model import Caption, CaptionStyle, Crop, MediaItem, Project, make_vertical_group, uid
 
 
 class ProjectTests(unittest.TestCase):
@@ -54,7 +54,8 @@ class ProjectTests(unittest.TestCase):
 
 class CaptionTests(unittest.TestCase):
     def test_ass_escapes_and_animates(self):
-        project = Project(captions=[Caption(uid(), 0, 2, "hello {world}")])
+        # A plain text style (no glow): glowing captions export as drawn shapes, not escaped text.
+        project = Project(captions=[Caption(uid(), 0, 2, "hello {world}")], subtitle_style=CaptionStyle())
         with tempfile.TemporaryDirectory() as directory:
             target = Path(directory) / "captions.ass"
             write_ass(project, target)

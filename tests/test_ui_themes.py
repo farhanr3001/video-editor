@@ -36,9 +36,11 @@ class UIThemesTests(unittest.TestCase):
     def test_ableton_gray_palette(self):
         p = PALETTES["ableton_gray"]
         self.assertEqual(p["accent"], "#ff764d")
-        self.assertEqual(p["nav_edit_color"], "#ff764d")
-        self.assertEqual(p["nav_deliver_color"], "#ff764d")
-        self.assertEqual(p["nav_inactive_color"], "#1c1c1c")
+        # A darker orange for nav icons on grey (owner, 21 Dec 2026: the bright accent was hard to read).
+        self.assertEqual(p["nav_edit_color"], "#c2451b")
+        self.assertEqual(p["nav_deliver_color"], "#c2451b")
+        self.assertEqual(p["nav_inactive_color"], "#303030")
+        self.assertEqual(p["bg_selected"], "#5c5c5c")
 
     def test_stylesheet_generation(self):
         for theme in THEME_DEFINITIONS:

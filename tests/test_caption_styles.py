@@ -13,7 +13,7 @@ class CaptionStyleTests(unittest.TestCase):
         from dataclasses import asdict
         from kinetic_cut.caption_templates import CAPTION_TEMPLATES,get_template
         self.assertEqual([t['id'] for t in CAPTION_TEMPLATES[:7]],['none','impact','hormozi_yellow','mrbeast_gold','smart_highlight','capcut_emoji_pop','basic'])
-        template=get_template('impact');expected=CaptionStyle(font='Impact',glow_enabled=True,size=82)
+        template=get_template('impact');expected=CaptionStyle(font='Impact',glow_enabled=True,size=82,color='#55ff7f',glow_color='#55ff7f')
         self.assertEqual({k:template[k] for k in asdict(expected) if k!='name'},{k:v for k,v in asdict(expected).items() if k!='name'})
         from kinetic_cut.caption_style_dialog import CaptionStyleDialog
         d=CaptionStyleDialog(CaptionStyle(zoom_x=2,background_override=True,opacity=12,box_style='headline'),{})
@@ -46,10 +46,15 @@ class CaptionStyleTests(unittest.TestCase):
         d=CaptionStyleDialog(CaptionStyle(size=180,zoom_x=3,background_override=True),{'caption_words_per_card':12,'caption_censor':True,'caption_remove_periods':True})
         try:
             d.on_template_selected(smart);d.restore_defaults.click()
-            expected=asdict(CaptionStyle());expected['name']='Default'
-            self.assertEqual(asdict(d.selected_style()),expected)
+            # Owner, 21 Dec 2026: the defaults are the Impact template (green #55ff7f text, glow, 82 pt).
+            from kinetic_cut.caption_templates import default_caption_style
+            expected=asdict(default_caption_style());actual=asdict(d.selected_style());actual['name']=expected['name']
+            self.assertEqual(actual,expected)
+            self.assertEqual((expected['font'],expected['size'],expected['color'],expected['glow_enabled']),('Impact',82,'#55ff7f',True))
             self.assertEqual(d.words.value(),3);self.assertFalse(d.censor.isChecked());self.assertFalse(d.remove_periods.isChecked())
-            self.assertEqual(d.selected_template_id,'none')
+            self.assertEqual(d.selected_template_id,'impact')
+            from kinetic_cut.model import Project
+            self.assertEqual(asdict(Project().subtitle_style),asdict(default_caption_style()))  # new projects start on Impact
         finally:d.close()
 
     def test_cinematic_generated_style_has_readable_letter_height(self):

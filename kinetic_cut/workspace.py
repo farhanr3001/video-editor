@@ -268,10 +268,25 @@ class BinMediaList(MediaList):
             painter=QPainter(self.viewport()); painter.setPen(QPen(QColor('#ed806f'),2)); painter.setBrush(QColor(237,128,111,42)); painter.drawRoundedRect(QRectF(self.folder_hover_rect).adjusted(1,1,-1,-1),3,3); painter.end()
         if self.bin_drop_hover:
             painter=QPainter(self.viewport()); painter.setPen(QPen(QColor("#ed806f"),2)); painter.drawRect(self.viewport().rect().adjusted(2,2,-3,-3)); painter.end()
-        if self.count():return
-        message="No media in this bin\n\nImport media · Ctrl+I"
-        if self.panel.is_watch():message="Media added to this folder will appear here automatically."
-        painter=QPainter(self.viewport()); painter.setPen(ui_color('text_sub')); painter.drawText(self.viewport().rect().adjusted(12,16,-12,-16),Qt.AlignCenter|Qt.TextWordWrap,message)
+        self.place_empty_card()
+    def place_empty_card(self):
+        """An empty bin shows a dashed card with an Import Media button (a watch folder says files arrive by themselves)."""
+        empty=not self.count(); card=getattr(self,'empty_card',None)
+        if card is None:
+            from PySide6.QtWidgets import QFrame,QPushButton
+            from .theme_widgets import set_ui_icon
+            card=self.empty_card=QFrame(self.viewport()); card.setObjectName('emptyCard'); box=QVBoxLayout(card); box.setContentsMargins(22,18,22,18); box.setSpacing(6)
+            card.icon=QLabel(); card.icon.setAlignment(Qt.AlignCenter); set_ui_icon(card.icon,'image-plus',None,34); box.addWidget(card.icon)
+            card.title=QLabel('No media in this bin'); card.title.setObjectName('emptyTitle'); card.title.setAlignment(Qt.AlignCenter); box.addWidget(card.title)
+            card.hint=QLabel('Import media · Ctrl+I'); card.hint.setObjectName('emptyHint'); card.hint.setAlignment(Qt.AlignCenter); card.hint.setWordWrap(True); box.addWidget(card.hint)
+            card.button=QPushButton('Import Media'); card.button.setProperty('outline',True); card.button.setCursor(Qt.PointingHandCursor); card.button.clicked.connect(self.importRequested.emit)
+            box.addSpacing(6); box.addWidget(card.button,0,Qt.AlignCenter)
+        watch=self.panel.is_watch(); card.title.setText('Watching this folder' if watch else 'No media in this bin')
+        card.hint.setText('Media added to this folder will appear here automatically.' if watch else 'Import media · Ctrl+I'); card.button.setVisible(not watch)
+        area=self.viewport().rect(); width=min(300,max(160,area.width()-32)); card.setFixedWidth(width); card.adjustSize()
+        fits=empty and area.width()>=180 and area.height()>=card.height()+16
+        if fits:card.move(area.center().x()-card.width()//2,area.center().y()-card.height()//2)
+        if card.isVisible()!=fits:card.setVisible(fits)
     def mousePressEvent(self,event):
         if self.marquee_controller.begin(event):self.press_position=None; return
         self.press_position=event.position().toPoint() if event.button()==Qt.LeftButton and self.itemAt(event.position().toPoint()) else None
@@ -1288,8 +1303,8 @@ def build_workspace(w):
     w.edit_actions=[]
     for full_name, lines, icon, callback in (('Generate Captions',('Generate','Captions'),'captions',w.generate_captions),('Generate TTS Dialogue',('Generate','TTS Dialogue'),'mic',w.generate_tts_dialogue),('Download Media',('Download','Media'),'download',w.open_media_downloader)):
         action=LibraryCommand(); action.setText(full_name); action.setAccessibleName(full_name); action.setToolTip(full_name)
-        action.setIcon(lucide_icon(icon)); action.setProperty('iconName',icon); action.setIconSize(QSize(18,18))
-        action.setToolButtonStyle(Qt.ToolButtonTextUnderIcon); action.setFixedHeight(HEADER_HEIGHT)
+        action.setIcon(lucide_icon(icon)); action.setProperty('iconName',icon); action.setProperty('libraryTile',True); action.setIconSize(QSize(18,18))
+        action.setToolButtonStyle(Qt.ToolButtonTextUnderIcon); action.setFixedHeight(HEADER_HEIGHT-12)
         action.setMinimumWidth(max(action.fontMetrics().horizontalAdvance(line) for line in lines)+16)
         action.setSizePolicy(QSizePolicy.Preferred,QSizePolicy.Fixed); action.clicked.connect(callback); w.edit_actions.append(action)
     w.header_actions=QWidget(w.menuBar()); w.header_actions_layout=QHBoxLayout(w.header_actions); w.header_actions_layout.setContentsMargins(0,0,4,0); w.header_actions_layout.setSpacing(4)
@@ -1398,6 +1413,26 @@ def build_workspace(w):
     w.job_status.setFocusPolicy(Qt.StrongFocus); w.job_status.setCursor(Qt.PointingHandCursor)
     w.job_status.setToolTip("Show active and recent background tasks")
     w.job_status.clicked.connect(w.background_tasks.toggle)
+    card_layout(w)
+
+
+def card_layout(w):
+    """Panels as rounded cards on a slightly darker ground, with even gaps between them. Visual only."""
+    w.centralWidget().setObjectName('appRoot'); w.centralWidget().setAttribute(Qt.WA_StyledBackground, True)
+    w.centralWidget().layout().setContentsMargins(6, 0, 6, 0)
+    w.workspace_split.setObjectName('workspaceSplit'); w.viewer_split.setHandleWidth(6); w.workspace_split.setHandleWidth(6); w.center_split.setHandleWidth(6)
+    for panel in (w.left_stack, w.viewer_panel, w.right_stack, w.timeline_panel):
+        panel.setProperty('card', True); panel.setAttribute(Qt.WA_StyledBackground, True)
+    for action in w.edit_actions: action.setProperty('libraryTile', True)
+    w.inspector_toggle.setProperty('headerButton', True)
+    w.media_panel.source_tabs.setObjectName('poolTabs'); w.media_panel.view_button.setProperty('poolTool', True)
+    for tool in w.media_panel.findChildren(QToolButton):
+        if tool.property('iconName') in ('folder-open', 'search') and tool.parentWidget() is w.media_panel: tool.setProperty('poolTool', True)
+    # Properties set after a widget was first styled only take effect once it is styled again.
+    for widget in (w.left_stack, w.viewer_panel, w.right_stack, w.timeline_panel, w.inspector_toggle, w.media_panel.source_tabs, *w.edit_actions,
+                   *[t for t in w.media_panel.findChildren(QToolButton) if t.property('poolTool')]):
+        widget.style().unpolish(widget); widget.style().polish(widget); widget.update()
+    w.header_actions_layout.setContentsMargins(0, 1, 6, 1); w.header_actions_layout.setSpacing(6)
     w.statusBar().addPermanentWidget(w.job_progress); w.statusBar().addPermanentWidget(w.job_status)
     from .timeline_workspace import TimelineWorkspace
     w.timeline_workspace=TimelineWorkspace(w)

@@ -126,7 +126,7 @@ class BinTimelineCaptionTests(unittest.TestCase):
         with patch.object(canvas,"_draw_transform_box",new=record_overlay):canvas.grab()
         self.assertEqual(operations,["overlay"])
     def test_caption_font_dropdown_and_new_defaults_and_animation(self):
-        w=self.window(); self.assertEqual(w.project.subtitle_style.color,"#55ffff"); self.assertEqual(w.project.subtitle_style.outline,"#000000")
+        w=self.window(); self.assertEqual(w.project.subtitle_style.color,"#55ff7f"); self.assertEqual(w.project.subtitle_style.outline,"#000000")
         media=MediaItem("m","unused.mp4","video","m",5,1920,1080); w.project.media=[media]; w.project.timeline=[TimelineItem("v","m","video_1",0,5,role="content")]
         def inspect(dialog):
             from kinetic_cut.caption_fonts import CaptionFontCombo

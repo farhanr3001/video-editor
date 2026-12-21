@@ -28,7 +28,7 @@ class WorkspaceLibraryTests(unittest.TestCase):
             self.w.resize(width,height); self.app.processEvents()
             timeline = self.w.timeline.parentWidget()
             self.assertEqual(timeline.width(), self.w.center_split.width())
-            self.assertEqual(timeline.mapTo(self.w.centralWidget(),QPoint()).x(), 0)
+            self.assertEqual(timeline.mapTo(self.w.centralWidget(),QPoint()).x(), self.w.centralWidget().layout().contentsMargins().left())   # panels sit as cards inside an even outer margin
             self.assertGreaterEqual(timeline.mapTo(self.w.centralWidget(),QPoint()).y(), self.w.workspace_split.height())
             self.assertEqual(self.w.left_stack.parentWidget(), self.w.workspace_split)
             self.assertEqual(self.w.viewer_split.parentWidget(), self.w.workspace_split)
@@ -68,14 +68,14 @@ class WorkspaceLibraryTests(unittest.TestCase):
         self.assertEqual(bottom(library),bottom(viewer))
         self.assertEqual(bottom(library),bottom(tabs))
         for button in self.w.left_panels.buttons.values():
-            self.assertEqual(bottom(button),bottom(viewer))
+            self.assertEqual(bottom(button),bottom(viewer)-6)          # tiles sit inside the header with an even 6 px inset
 
     def test_commands_share_the_library_header_and_inspector_follows_assistant(self):
         from PySide6.QtWidgets import QLabel
         header=self.w.left_panels.header
         for action in self.w.edit_actions:
             self.assertEqual(action.parentWidget(),header)
-            self.assertEqual(action.height(),header.height())
+            self.assertEqual(action.height(),header.height()-12)
         self.assertEqual([action.text() for action in self.w.edit_actions],['Generate Captions','Generate TTS Dialogue','Download Media'])
         self.assertEqual(self.w.header_actions_layout.itemAt(0).widget(),self.w.socials.button)
         self.assertEqual(self.w.header_actions_layout.itemAt(1).widget(),self.w.assistant_button)

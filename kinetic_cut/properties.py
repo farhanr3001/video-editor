@@ -103,6 +103,7 @@ class PropertiesPanel(QWidget):
         self.tabs=QTabWidget(); self.tabs.setDocumentMode(True); self.tabs.setIconSize(__import__('PySide6.QtCore',fromlist=['QSize']).QSize(18,18)); root.addWidget(self.tabs)
         self.tabs.tabBar().setObjectName('inspectorTabs')
         self.video_stack=QStackedWidget(); self.video=self.build_video(); self.subtitle=self.build_subtitle(); self.title=self.build_title(); self.graphic=self.build_graphic(); self.transition_panel=self.build_transition()
+        self.empty_page=self.build_empty_state()
         self.video_stack.addWidget(scroll(self.video)); self.video_stack.addWidget(self.subtitle); self.video_stack.addWidget(scroll(self.title)); self.video_stack.addWidget(scroll(self.graphic)); self.video_stack.addWidget(scroll(self.transition_panel))
         self.tabs.addTab(self.video_stack,lucide_icon("layers",'@tab_icon'),"Video")
         self.audio_subtabs=QTabWidget(); self.audio_subtabs.setDocumentMode(True)
@@ -114,8 +115,25 @@ class PropertiesPanel(QWidget):
         self.tabs.addTab(self.audio_subtabs,lucide_icon("music-2",'@tab_icon'),"Audio")
         self.effects=self.build_effects(); self.tabs.addTab(scroll(self.effects),lucide_icon("wand-sparkles",'@tab_icon'),"Effects")
         self.colors=self.build_colors(); self.tabs.addTab(scroll(self.colors),lucide_icon("palette",'@tab_icon'),"Colours")
+        self.empty_index=self.video_stack.addWidget(self.empty_page)
         self.tabs.currentChanged.connect(lambda _: getattr(self.window, "preview", None) and self.window.preview.update())
         self.select("")
+
+    def build_empty_state(self):
+        """What the Inspector shows with nothing selected: what it is for and how to fill it."""
+        from PySide6.QtWidgets import QFrame
+        from .theme_widgets import set_ui_icon
+        page=QWidget(); outer=QVBoxLayout(page); outer.setContentsMargins(18,18,18,18); outer.addStretch(2)
+        card=QFrame(); card.setObjectName('emptyCard'); box=QVBoxLayout(card); box.setContentsMargins(20,22,20,22); box.setSpacing(8)
+        icon=QLabel(); icon.setAlignment(Qt.AlignCenter); set_ui_icon(icon,'mouse-pointer-2',None,34); box.addWidget(icon)
+        title=QLabel('No clip selected'); title.setObjectName('emptyTitle'); title.setAlignment(Qt.AlignCenter); box.addWidget(title)
+        hint=QLabel('Select a clip, caption or transition on the timeline to edit its properties here.'); hint.setObjectName('emptyHint'); hint.setAlignment(Qt.AlignCenter); hint.setWordWrap(True); box.addWidget(hint)
+        box.addSpacing(6)
+        for name,icon_name,text in (('Video','layers','Position, scale, rotation, crop and opacity'),('Audio','music-2','Volume, pitch, voice and transcript'),
+                                    ('Effects','wand-sparkles','Settings for the effects on the clip'),('Colours','palette','Exposure, contrast, saturation and grading')):
+            row=QHBoxLayout(); row.setSpacing(10); mark=QLabel(); set_ui_icon(mark,icon_name,None,16); mark.setFixedWidth(18); row.addWidget(mark,0,Qt.AlignTop)
+            words=QLabel(f'<b>{name}</b><br>{text}'); words.setObjectName('emptyHint'); words.setWordWrap(True); row.addWidget(words,1); box.addLayout(row)
+        outer.addWidget(card); outer.addStretch(3); page.setObjectName('inspectorEmpty'); return page
 
     def section(self,root,title,reset=None,enabled_attr=None):
         body=QWidget(); form=QFormLayout(body); form.setContentsMargins(12,8,8,12); form.setHorizontalSpacing(8); form.setVerticalSpacing(7)
@@ -607,6 +625,9 @@ class PropertiesPanel(QWidget):
         self.audio_subtabs.widget(1).setEnabled(audio)
         if item and item_id!=previous_item:self.tabs.setCurrentIndex(1 if primary_audio else 0)
         self.filename.setText(p.media_by_id(item.media_id).name if item and p.media_by_id(item.media_id) else "No clip selected")
+        if not item:
+            # Nothing selected: the Video tab, showing what the Inspector is for, never a stale or disabled tab.
+            self.video_stack.setCurrentIndex(self.empty_index); self._tab_enabled(0,True); self.tabs.setCurrentIndex(0)
         if item:
             bg=next((e for e in item.effects if e.get("inspector_background_blur")),{})
             from .blur_policy import external_blur

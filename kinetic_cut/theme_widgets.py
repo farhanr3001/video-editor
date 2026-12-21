@@ -68,6 +68,8 @@ def apply_application_theme(theme_id):
         app.setPalette(q)
     if app.styleSheet() != stylesheet:
         app.setStyleSheet(stylesheet)
+    from . import title_bar
+    title_bar.install(app); title_bar.restyle_open_windows(p)
     from .qt_threads import app_widgets
     for widget in app_widgets():
         if hasattr(widget, '_theme_style_template'):

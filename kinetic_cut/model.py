@@ -242,7 +242,7 @@ class Project(IndexedProject):
     media: list[MediaItem] = field(default_factory=list)
     timeline: list[TimelineItem] = field(default_factory=list)
     captions: list[Caption] = field(default_factory=list)
-    subtitle_style: CaptionStyle = field(default_factory=CaptionStyle)
+    subtitle_style: CaptionStyle = field(default_factory=lambda: __import__('kinetic_cut.caption_templates',fromlist=['x']).default_caption_style())
     extra_tracks: list[str] = field(default_factory=list)
     track_states: dict[str, dict[str, bool]] = field(default_factory=dict)
     video_tracks: list[str] = field(default_factory=default_video_tracks)

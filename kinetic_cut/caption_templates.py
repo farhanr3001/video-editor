@@ -274,7 +274,8 @@ CAPTION_TEMPLATES: list[dict[str, Any]] = [
 # into the next one. Impact deliberately differs from the defaults in two fields.
 _DEFAULT=asdict(CaptionStyle())
 _NEW=[
-    dict(id='impact',name='Impact',badge='Impact',preview_text='Your words',font='Impact',glow_enabled=True),
+    # Owner's usual green (#55ff7f), 21 Dec 2026. Impact is also the default style (default_caption_style).
+    dict(id='impact',name='Impact',badge='Impact',preview_text='Your words',font='Impact',glow_enabled=True,color='#55ff7f',glow_color='#55ff7f'),
     dict(id='smart_highlight',name='Smart Highlight',badge='Smart Highlight',preview_text='THE MOST RANGE',
          font='Bebas Neue',font_face='Bold',size=94,uppercase=True,color='#FFFFFF',highlight='#FF1616',
          outline_width=1.5,animation='smart highlight',shadow_enabled=True,shadow_x=10.,shadow_y=3.,shadow_blur=3.,shadow_opacity=95.,
@@ -322,6 +323,12 @@ _ALIASES = {
 for _alias, _target in _ALIASES.items():
     if _target in CAPTION_TEMPLATES_BY_ID:
         CAPTION_TEMPLATES_BY_ID[_alias] = CAPTION_TEMPLATES_BY_ID[_target]
+
+
+def default_caption_style() -> CaptionStyle:
+    """The caption style new projects and Restore Defaults start from: the Impact template."""
+    template = CAPTION_TEMPLATES_BY_ID['impact']
+    return CaptionStyle(**{k: v for k, v in template.items() if k in CaptionStyle.__dataclass_fields__})
 
 
 def get_template(template_id: str) -> dict[str, Any] | None:

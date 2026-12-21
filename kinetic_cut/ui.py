@@ -231,7 +231,7 @@ class MainWindow(QMainWindow):
     def __init__(self, startup_progress=None):
         progress=startup_progress or (lambda *_:None)
         progress(45,"Loading preferences and project services")
-        super().__init__(); self.settings=load_settings(); self.project=Project(); self.thread_pool=QThreadPool.globalInstance(); self.current_media_id=""; self.current_play_item:TimelineItem|None=None; self.loading=False; self.shortcut_actions={}; self.proxies={}; self._workers=set(); self._history=[]; self._history_index=-1; self._restoring=False
+        super().__init__(); self.setProperty('kineticMainWindow',True); self.settings=load_settings(); self.project=Project(); self.thread_pool=QThreadPool.globalInstance(); self.current_media_id=""; self.current_play_item:TimelineItem|None=None; self.loading=False; self.shortcut_actions={}; self.proxies={}; self._workers=set(); self._history=[]; self._history_index=-1; self._restoring=False
         from .background_persistence import register as register_persistence
         register_persistence(self)
         from .cache_manager import clear_on_exit, prune_compounds, prune_idle_playback, remove_retired
@@ -282,6 +282,7 @@ class MainWindow(QMainWindow):
         from .social_ui import SocialController
         self.socials=SocialController(self)
         self.header_actions_layout.insertWidget(0,self.socials.button)
+        for header in (self.assistant_button,self.socials.button):header.setProperty('quiet',False); header.setProperty('headerButton',True)
         self.assistant_connection.refresh_button()
         from .recovery_store import has_crashed
         crashed_previous=has_crashed()

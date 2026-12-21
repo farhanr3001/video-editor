@@ -76,8 +76,8 @@
   "tests": ["test_background_persistence", "test_cache_manager", "test_close_guard", "test_core", "test_crash_recovery_and_tts", "test_file_menu_exit", "test_history_safety", "test_project_raster_jobs", "test_project_timelines", "test_recovery_store", "test_repair_and_channels", "test_state_stress", "test_verified_download"]
  },
  "App window, themes and settings": {
-  "app": ["__init__", "config", "help_ui", "icons", "properties", "settings_dialog", "startup", "startup_window_diagnostics", "theme", "theme_diagnostics", "theme_dialog", "theme_widgets", "ui", "version", "window_audit", "workspace", "workspace_library"],
-  "tests": ["test_current_followup", "test_interaction_trace", "test_professional_polish", "test_settings_dialog", "test_startup_windows", "test_theme_and_ui", "test_theme_contrast", "test_ui_followup", "test_ui_themes"]
+  "app": ["__init__", "config", "help_ui", "icons", "properties", "settings_dialog", "startup", "startup_window_diagnostics", "theme", "theme_diagnostics", "theme_dialog", "theme_widgets", "title_bar", "ui", "version", "window_audit", "workspace", "workspace_library"],
+  "tests": ["test_current_followup", "test_dropdowns", "test_interaction_trace", "test_professional_polish", "test_settings_dialog", "test_startup_windows", "test_theme_and_ui", "test_theme_contrast", "test_title_bar", "test_ui_followup", "test_ui_themes"]
  },
  "Install and updates": {
   "app": ["application_repair", "uninstall_data", "update_files", "update_helper", "update_menu_diagnostics", "update_ui", "updates", "verified_download", "version"],
