@@ -6,7 +6,7 @@ with GPU acceleration on supported hardware. Your projects and media stay local.
 
 **[Download for Windows](https://github.com/farhanr3001/video-editor/releases/latest)**
 
-![Kinetic Cut editing a vertical NoPixel stream clip: webcam and gameplay layers, word-by-word captions, the timeline and the Inspector](docs/screenshots/editor-default.png)
+![Kinetic Cut editing a vertical NoPixel stream clip: webcam and gameplay layers, word-by-word captions, the timeline and the Inspector](docs/screenshots/editor-default-1.1.37.png)
 
 ## Made for editing
 
@@ -43,7 +43,7 @@ Fullscreen Timeline Mode puts your layers beside a resizable preview. Media,
 Effects and the Inspector open as temporary floating panels, keeping the workspace
 available for editing. Switch back to the normal layout at any time.
 
-![Fullscreen Timeline Mode with expanded layers, a preview on the right, and the ruler and editing controls at the bottom](docs/screenshots/editor-fullscreen-timeline.png)
+![Fullscreen Timeline Mode with expanded layers, a preview on the right, and the ruler and editing controls at the bottom](docs/screenshots/editor-fullscreen-timeline-1.1.37.png)
 
 ## Choose your theme
 
@@ -53,14 +53,14 @@ The editor above uses Default; expand either option below for a closer look.
 <details>
 <summary><strong>Obsidian</strong> — dark graphite with blue accents</summary>
 
-![The current Kinetic Cut editor in the Obsidian theme](docs/screenshots/editor-obsidian.png)
+![The current Kinetic Cut editor in the Obsidian theme](docs/screenshots/editor-obsidian-1.1.37.png)
 
 </details>
 
 <details>
 <summary><strong>Ableton Grey</strong> — studio grey with orange accents</summary>
 
-![The current Kinetic Cut editor in the Ableton Grey theme, including its matching timeline colours](docs/screenshots/editor-ableton-grey.png)
+![The current Kinetic Cut editor in the Ableton Grey theme, including its matching timeline colours](docs/screenshots/editor-ableton-grey-1.1.37.png)
 
 </details>
 
