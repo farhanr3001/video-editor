@@ -25,7 +25,10 @@ class Result(unittest.TextTestResult):
 
     Windows that existed before the test (setUpClass fixtures) are left alone."""
     def windows(self):
-        return [w for w in QApplication.topLevelWidgets() if type(w).__name__=='MainWindow']
+        # Listed with garbage collection paused (qt_threads.app_widgets): a closed window freed half way through
+        # Qt's list crashed the run with heap corruption (0xC0000374) after test_audio_start.
+        from kinetic_cut.qt_threads import app_widgets
+        return [w for w in app_widgets(top_level=True) if type(w).__name__=='MainWindow']
     def startTest(self,test):
         self.before={id(w) for w in self.windows()};super().startTest(test)
     def stopTest(self,test):
