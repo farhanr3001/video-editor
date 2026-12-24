@@ -59,6 +59,7 @@ def mapped_image(data,mappings):
 
 
 def child(connection):
+    connection.send('ready')
     import faulthandler,sys
     # A windowed frozen app normally has no stderr. Optional fault reporting
     # must never prevent its compositor worker from starting.
@@ -127,8 +128,26 @@ def child(connection):
 
 class RendererProcess:
     def __init__(self):
-        self.lock=threading.Lock(); self.closed=False; self.process=None; self.connection=None
+        self.lock=threading.Lock(); self.closed=False; self.process=None; self.connection=None; self.ready=False
         self.shared=SharedImages() if os.name=='nt' and os.environ.get('KINETIC_SHARED_PREVIEW','1')=='1' else None
+    def wait_ready(self,limit=30):
+        """Hand over no work before the helper holds its pipe end.
+
+        A helper stopped while still starting leaves that end open in this process
+        (Windows spawn). A large send then waits forever for a reader and keeps the
+        closed editor running. Once it has answered, stopping it ends a send.
+        """
+        if self.ready:return
+        deadline=time.monotonic()+limit
+        while not self.connection.poll(.05):
+            if self.closed:raise InterruptedError('Renderer closed')
+            if not self.process.is_alive():raise RuntimeError('Renderer helper stopped while starting')
+            if time.monotonic()>=deadline:raise TimeoutError('Renderer helper did not start')
+        try:self.connection.recv()
+        except (EOFError,OSError):
+            if self.closed:raise InterruptedError('Renderer closed')
+            raise
+        self.ready=True
     def render(self,context,rect,size,scale):
         with self.lock:
             if self.closed:raise InterruptedError('Preview renderer closed')
@@ -145,6 +164,7 @@ class RendererProcess:
                 if self.process.is_alive():self.process.terminate()
                 self.process.join(2)
                 raise InterruptedError('Preview renderer closed')
+            self.wait_ready()
             output=None
             if self.shared:
                 frames={k:self.shared.write(('frame',n),v) for n,(k,v) in enumerate(context.frames.items())}

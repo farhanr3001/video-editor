@@ -3,6 +3,7 @@ from .preview_process import RendererProcess,pack,unpack
 
 
 def child(connection,scale):
+    connection.send('ready')
     import os
     # Keep the native Windows font database in desktop runs. The offscreen
     # plugin cannot resolve system fonts there and renders missing-glyph boxes.
@@ -87,6 +88,7 @@ class TimelineRenderer(RendererProcess):
             if self.closed:
                 if self.process.is_alive():self.process.terminate()
                 self.process.join(2);raise InterruptedError('Timeline renderer closed')
+            self.wait_ready()
             self.connection.send((source if self.version!=state['version'] else None,state))
             if not self.connection.poll(8):raise TimeoutError('Timeline raster helper did not respond')
             result=self.connection.recv()
