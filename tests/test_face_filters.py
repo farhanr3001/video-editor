@@ -240,7 +240,7 @@ class Inspector(unittest.TestCase):
         from kinetic_cut.face_ui import add
         from PySide6.QtWidgets import QLabel
         panel = self.w.inspector.face_panel; fixed = None
-        for name in ff.LIBRARY * 2:                      # twice round: every switch, in both directions
+        for name in ff.LIBRARY[1:] * 2:                      # twice round: every switch, in both directions
             self.item.effects.clear(); add(self.w, name); self.app.processEvents(); keys = {k for k in panel.rows if not k.startswith('head:')}
             if name == 'Custom Face': wanted = set(ff.SLIDER_KEYS) | {'mix'}
             elif name in ff.RESHAPE_PRESETS: wanted = set(ff.RESHAPE_PRESETS[name]) | {'mix'}

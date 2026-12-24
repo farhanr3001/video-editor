@@ -331,8 +331,9 @@ RESHAPE_TEXT = {'Big Eyes': 'Enlarges both eyes.', 'Big Nose': 'Enlarges the nos
                 'Slim Face': 'Narrows the face and jaw.', 'Tiny Face': 'Shrinks the eyes, nose and mouth towards the middle.', 'Alien': 'Huge eyes, tiny mouth and a pointed chin.',
                 'Big Head': 'Enlarges the whole head.', 'Custom Face': 'Every face slider at zero: shape the face yourself.'}
 NAMES = RESHAPE_NAMES + tuple(ART) + tuple(MODELS)
-DESCRIPTIONS = {**RESHAPE_TEXT, **{name: entry[5] for name, entry in ART.items()}, **{name: entry[6] for name, entry in MODELS.items()}}
-LIBRARY = ('Custom Face', 'Big Eyes', 'Big Nose', 'Big Lips', 'Slim Face', 'Tiny Face', 'Big Head', 'Alien', 'Face Twist', 'Lipstick', 'Blush', 'Pixel Glasses', 'Aviator Sunglasses', 'Gold Crown')
+DESCRIPTIONS = {'Face Swap': 'Replaces the face with the face from a photo you choose. Prepared once per clip.', **RESHAPE_TEXT, **{name: entry[5] for name, entry in ART.items()}, **{name: entry[6] for name, entry in MODELS.items()}}
+SWAP = 'Face Swap'                 # its own module (face_swap.py), drawn by the same pass
+LIBRARY = (SWAP, 'Custom Face', 'Big Eyes', 'Big Nose', 'Big Lips', 'Slim Face', 'Tiny Face', 'Big Head', 'Alien', 'Face Twist', 'Lipstick', 'Blush', 'Pixel Glasses', 'Aviator Sunglasses', 'Gold Crown')
 
 
 def colours(effect):
@@ -405,6 +406,11 @@ def default_effect(name):
 def active(item): return [e for e in item.effects if e.get('name') in NAMES and e.get('enabled', True)]
 
 
+def on_card(item):
+    """Everything on this clip that the face pass draws: tracked filters and Face Swap."""
+    return [e for e in item.effects if (e.get('name') in NAMES or e.get('name') == SWAP) and e.get('enabled', True)]
+
+
 def descriptor(effect, item=None):
     """What the shader needs besides the face map: f0-f2 sliders, f3 artwork rectangle, f4 amount/art/opacity/blend."""
     name = effect['name']; s = sliders(effect) if name in RESHAPE_PRESETS else [0.] * 12; art = ART.get(name)
@@ -422,13 +428,19 @@ def fingerprint(media):
     path = Path(media.path).resolve(); stat = path.stat(); return [os.path.normcase(str(path)), stat.st_size, stat.st_mtime_ns]
 
 
+def box_of(effect):
+    box = effect.get('guide')
+    if isinstance(box, (list, tuple)) and len(box) == 4:
+        try: return [round(min(1., max(0., float(v))), 4) for v in box]
+        except (TypeError, ValueError): pass
+    return None
+
+
 def guide_of(item):
     """The face box the user drew on this clip (x, y, width, height in the cropped picture), or None."""
     for effect in item.effects:
-        box = effect.get('guide') if effect.get('name') in NAMES else None
-        if isinstance(box, (list, tuple)) and len(box) == 4:
-            try: return [round(min(1., max(0., float(v))), 4) for v in box]
-            except (TypeError, ValueError): pass
+        box = box_of(effect) if effect.get('name') in NAMES else None
+        if box: return box
     return None
 
 

@@ -105,7 +105,7 @@ def default_visual_fx(name: str) -> dict[str, Any]:
         # Zooms parameters
         "zoom_start": 1.0,
         "zoom_target": 1.35,
-        "zoom_return": (name in {"Punch Zoom", "Zoom Bounce", "Zoom + Shake"}),
+        "zoom_return": False,
         "zoom_hold_duration": 0.15,
         "zoom_attack_duration": 0.25,
         "show_timeline_overlay": True,
@@ -144,31 +144,31 @@ def default_visual_fx(name: str) -> dict[str, Any]:
 
     # Custom tuned defaults per effect
     if name == "Punch Zoom":
-        data.update(duration=0.45, zoom_start=1.0, zoom_target=1.35, zoom_return=False, zoom_hold_duration=0.15, easing="Snap")
+        data.update(zoom_start=1.0, zoom_target=1.35, easing="Snap")
     elif name == "Smooth Zoom":
-        data.update(duration=1.5, zoom_start=1.0, zoom_target=1.25, easing="Smooth")
+        data.update(zoom_start=1.0, zoom_target=1.25, easing="Smooth")
     elif name == "Slow Push-In":
-        data.update(timing_mode="entire_clip", duration=3.0, zoom_start=1.0, zoom_target=1.18, easing="Linear")
+        data.update(timing_mode="entire_clip", zoom_start=1.0, zoom_target=1.18, easing="Linear")
     elif name == "Slow Pull-Out":
-        data.update(timing_mode="entire_clip", duration=3.0, zoom_start=1.20, zoom_target=1.0, easing="Linear")
+        data.update(timing_mode="entire_clip", zoom_start=1.20, zoom_target=1.0, easing="Linear")
     elif name == "Snap Zoom":
-        data.update(duration=0.18, zoom_start=1.0, zoom_target=1.50, easing="Snap")
+        data.update(zoom_start=1.0, zoom_target=1.50, easing="Snap")
     elif name == "Crash Zoom":
-        data.update(duration=0.20, zoom_start=1.0, zoom_target=1.85, easing="Snap")
+        data.update(zoom_start=1.0, zoom_target=1.85, easing="Snap")
     elif name == "Zoom Bounce":
-        data.update(duration=0.60, zoom_start=1.0, zoom_target=1.40, easing="Bounce", bounce_amplitude=0.30)
+        data.update(zoom_start=1.0, zoom_target=1.40, easing="Bounce", bounce_amplitude=0.30, zoom_settle=2.4)
     elif name == "Zoom + Shake":
-        data.update(duration=0.40, zoom_start=1.0, zoom_target=1.35, easing="Snap", shake_intensity=20.0)
+        data.update(zoom_start=1.0, zoom_target=1.35, easing="Snap", shake_intensity=20.0, zoom_settle=1.6)
     elif name == "Zoom to Face":
-        data.update(duration=1.2, zoom_start=1.0, zoom_target=1.45, center_x=0.50, center_y=0.35, easing="Smooth")
+        data.update(zoom_start=1.0, zoom_target=1.45, center_x=0.50, center_y=0.35, easing="Smooth")
     elif name == "Zoom to Object":
-        data.update(duration=1.0, zoom_start=1.0, zoom_target=1.40, center_x=0.65, center_y=0.40, easing="Smooth")
+        data.update(zoom_start=1.0, zoom_target=1.40, center_x=0.65, center_y=0.40, easing="Smooth")
     elif name == "Zoom to Cursor":
-        data.update(duration=0.8, zoom_start=1.0, zoom_target=1.50, center_x=0.50, center_y=0.50, easing="Smooth")
+        data.update(zoom_start=1.0, zoom_target=1.50, center_x=0.50, center_y=0.50, easing="Smooth")
     elif name == "Zoom to Tracked Region":
-        data.update(duration=1.2, zoom_start=1.0, zoom_target=1.40, center_x=0.50, center_y=0.50, easing="Smooth")
+        data.update(zoom_start=1.0, zoom_target=1.40, center_x=0.50, center_y=0.50, easing="Smooth")
     elif name == "Zoom Out Reveal":
-        data.update(duration=1.2, zoom_start=2.20, zoom_target=1.0, easing="Ease Out")
+        data.update(zoom_start=2.20, zoom_target=1.0, easing="Ease Out")
     elif name == "Pan Left/Right":
         data.update(duration=2.0, pan_x_start=-0.12, pan_x_end=0.12, pan_y_start=0.0, pan_y_end=0.0, zoom_start=1.15, zoom_target=1.15, easing="Smooth")
     elif name == "Pan Up/Down":
@@ -218,6 +218,12 @@ def default_visual_fx(name: str) -> dict[str, Any]:
     elif name == "Object Shake":
         data.update(duration=0.45, shake_amplitude_x=18.0, shake_amplitude_y=18.0, shake_rotation=3.0, shake_frequency=16.0, shake_decay="Exponential", zoom_start=1.06, zoom_target=1.06)
 
+    if subsection == "Zooms":
+        # Zoom in, hold, then ease back out. See zoom_timing for how the parts add up.
+        from .zoom_timing import OTHER, PRESETS
+        zoom_in, hold, zoom_out = PRESETS.get(name, OTHER)
+        data.update(duration=round(zoom_in + hold + zoom_out, 4), zoom_attack_duration=zoom_in, zoom_hold_duration=hold,
+                    zoom_return=zoom_out > 0, zoom_phases=True)
     return data
 
 
@@ -267,6 +273,101 @@ def clip_box(project: Any, item: Any) -> tuple[float, float]:
         return 1.0, 1.0
 
 
+def clip_place(project: Any, item: Any) -> tuple[float, float, float, float, float, float]:
+    """clip_box, then the middle of the picture in the frame, then how far that middle is
+    from the clip's position (kept crops and anchors), all as shares of the frame."""
+    box = clip_box(project, item)
+    if project is None or getattr(item, "role", "") == "background":
+        return (*box, 0.5, 0.5, 0.0, 0.0)
+    try:
+        t, crop = item.transform, item.crop.clamped()
+        off_x = -t.anchor_x * t.scale / project.settings.width
+        off_y = -t.anchor_y * t.effective_scale_y / project.settings.height
+        x, y = t.x + off_x + t.anchor_x / project.settings.width, t.y + off_y + t.anchor_y / project.settings.height
+        if item.retain_image_position:
+            kept_x = (crop.x + crop.width / 2 - .5) * box[0] / crop.width
+            kept_y = (crop.y + crop.height / 2 - .5) * box[1] / crop.height
+            x += kept_x; y += kept_y; off_x += kept_x; off_y += kept_y
+        return (*box, x, y, off_x, off_y)
+    except (AttributeError, TypeError, ValueError, ZeroDivisionError):
+        return (*box, 0.5, 0.5, 0.0, 0.0)
+
+
+def _free(size: float, middle: float, off: float, wanted: float, first: float, last: float, scale: float, eased: float, outwards: bool) -> float:
+    """_aim for a zoom layer: goes exactly where it was put, also past the edge of the frame."""
+    peak, normal = (first, last) if outwards else (last, first)
+    whole = 1. / max(.01, normal) - 1. / max(.01, peak)
+    part = (1. / max(.01, normal) - 1. / max(.01, scale)) / whole if abs(whole) > 1e-4 else (1. - eased if outwards else eased)
+    return scale * (.5 - wanted) * part
+
+
+def fills_frame(place: tuple[float, ...]) -> bool:
+    """The picture covers the whole frame, so a zoom can move over it without showing black."""
+    return all(p - s / 2 <= .01 and p + s / 2 >= .99 for s, p in ((place[0], place[2]), (place[1], place[3])))
+
+
+def aimed(wanted: float, size: float, scale: float, now: float) -> float:
+    """Where the middle of the view really goes on a clip: as near to ``wanted`` as it can without showing black."""
+    half = .5 / max(1e-6, size * scale)
+    if half <= .5:
+        return max(half, min(1. - half, wanted))
+    return now if size >= .98 else wanted
+
+
+def _aim(size: float, middle: float, off: float, wanted: float, first: float, last: float, scale: float, eased: float, outwards: bool) -> float:
+    """How far the clip moves on one axis so the view travels straight to its target while it grows."""
+    size = max(1e-6, size)
+    now = .5 + (.5 - middle) / size                     # The place on the clip in the middle of the frame before the zoom.
+    peak, normal = (first, last) if outwards else (last, first)
+    peak, normal, scale = max(.01, peak), max(.01, normal), max(.01, scale)
+    target = aimed(wanted, size, peak, now)
+    whole = 1. / normal - 1. / peak
+    part = (1. / normal - 1. / scale) / whole if abs(whole) > 1e-4 else (1. - eased if outwards else eased)
+    view = now + (target - now) * part
+    half = .5 / (size * scale)
+    if middle - size / 2 <= .01 and middle + size / 2 >= .99 and half <= .5:
+        view = max(half, min(1. - half, view))          # A bounce past the target must not show the edge either.
+    return .5 + size * scale * (.5 - view) - middle - off * (scale - 1.)
+
+
+def _zoom_transform(effect: dict[str, Any], name: str, eased: float, elapsed: float, settled: float,
+                    width: float, height: float, box: tuple[float, float]) -> VisualFXTransform:
+    """The picture's move at one moment of a zoom. ``settled`` runs from 0 to 1 while a bounce or shake dies away."""
+    tf = VisualFXTransform(is_active=True)
+    z_start = float(effect.get("zoom_start", 1.0))
+    z_target, z_target_y = zoom_targets(effect)
+    tf.delta_scale = z_start + (z_target - z_start) * eased - 1.0
+    tf.delta_scale_y = z_start + (z_target_y - z_start) * eased - 1.0
+
+    if name == "Zoom Bounce" and settled < 1.0:
+        bounce_amp = float(effect.get("bounce_amplitude", 0.25))
+        spring = bounce_amp * math.exp(-4.5 * settled) * math.sin(4.0 * math.pi * settled)
+        tf.delta_scale += spring
+        tf.delta_scale_y += spring
+
+    if effect.get("zoom_aim"):
+        # The focal point is the place on the picture that ends up in the middle of the frame.
+        # On a layer the picture is the whole frame, and the view may also leave it.
+        from .zoom_timing import ZOOM_OUTS
+        whole = len(box) < 6
+        size_x, size_y, x, y, off_x, off_y = (box[0], box[1], .5, .5, 0., 0.) if whole else box
+        aim = _free if whole else _aim
+        out = name in ZOOM_OUTS
+        tf.delta_x = aim(size_x, x, off_x, float(effect.get("center_x", .5)), z_start, z_target, 1. + tf.delta_scale, eased, out)
+        tf.delta_y = aim(size_y, y, off_y, float(effect.get("center_y", .5)), z_start, z_target_y, 1. + tf.delta_scale_y, eased, out)
+    else:
+        # Growing around the focal point: the place under it does not move.
+        tf.delta_x = (0.5 - float(effect.get("center_x", 0.5))) * box[0] * tf.delta_scale
+        tf.delta_y = (0.5 - float(effect.get("center_y", 0.5))) * box[1] * tf.delta_scale_y
+
+    if name == "Zoom + Shake" and settled < 1.0:
+        intensity = float(effect.get("shake_intensity", 15.0))
+        shake_env = math.exp(-5.0 * settled)
+        tf.delta_x += (intensity / max(1.0, width)) * shake_env * math.sin(24.0 * math.pi * elapsed)
+        tf.delta_y += (intensity / max(1.0, height)) * shake_env * math.cos(20.0 * math.pi * elapsed)
+    return tf
+
+
 def evaluate_single_effect(effect: dict[str, Any], local_time: float, clip_duration: float,
                            width: float = 1080.0, height: float = 1920.0,
                            box: tuple[float, float] = (1.0, 1.0)) -> VisualFXTransform:
@@ -279,7 +380,7 @@ def evaluate_single_effect(effect: dict[str, Any], local_time: float, clip_durat
         return VisualFXTransform()
     if id(effect) in HELD:
         length = max(0.01, float(effect.get("duration", 1.0)))
-        peak = dict(effect, timing_mode="clip_start", start_time=0.0, duration=length, zoom_return=False, easing="Linear")
+        peak = dict(effect, timing_mode="clip_start", start_time=0.0, duration=length, zoom_return=False, easing="Linear", zoom_phases=False)
         return evaluate_single_effect(peak, length, max(length, clip_duration), width, height, box)
 
     # Set only on the temporary copies of clips inside a retimed compound.
@@ -287,6 +388,19 @@ def evaluate_single_effect(effect: dict[str, Any], local_time: float, clip_durat
     if rate != 1.0:
         local_time *= rate
         clip_duration *= rate
+
+    name = effect.get("name", "")
+    sub = effect.get("subsection", SUBSECTION_BY_EFFECT.get(name, "Zooms"))
+    if sub == "Zooms" and effect.get("zoom_phases"):
+        from .zoom_timing import level, outside, phases
+        found = phases(effect, clip_duration)
+        elapsed = local_time - found.start
+        if elapsed < -1e-9 or elapsed > found.total + 1e-9 or outside(effect, clip_duration):
+            return VisualFXTransform()
+        elapsed = max(0.0, elapsed)
+        # A bounce or shake belongs to the arrival: it lasts as long as the zoom in needs, however long the hold is.
+        settle = found.zoom_in * max(0.1, float(effect.get("zoom_settle", 2.0)))
+        return _zoom_transform(effect, name, level(effect, elapsed, found), elapsed, elapsed / settle, width, height, box)
 
     timing_mode = effect.get("timing_mode", "clip_start")
     raw_duration = float(effect.get("duration", 1.0))
@@ -300,8 +414,6 @@ def evaluate_single_effect(effect: dict[str, Any], local_time: float, clip_durat
         start_t = max(0.0, float(effect.get("start_time", 0.0)))
 
     is_continuous = timing_mode == "entire_clip" or effect.get("shake_decay") == "Constant"
-    name = effect.get("name", "")
-    sub = effect.get("subsection", SUBSECTION_BY_EFFECT.get(name, "Zooms"))
     has_return = bool(effect.get("zoom_return", False)) and sub == "Zooms" and name in ZOOM_IN_EFFECTS
     
     if not is_continuous:
@@ -347,26 +459,7 @@ def evaluate_single_effect(effect: dict[str, Any], local_time: float, clip_durat
 
     # --- Zooms ---
     if sub == "Zooms":
-        z_start = float(effect.get("zoom_start", 1.0))
-        z_target, z_target_y = zoom_targets(effect)
-        tf.delta_scale = z_start + (z_target - z_start) * eased - 1.0
-        tf.delta_scale_y = z_start + (z_target_y - z_start) * eased - 1.0
-
-        if name == "Zoom Bounce" and elapsed < duration:
-            bounce_amp = float(effect.get("bounce_amplitude", 0.25))
-            spring = bounce_amp * math.exp(-4.5 * progress) * math.sin(4.0 * math.pi * progress)
-            tf.delta_scale += spring
-            tf.delta_scale_y += spring
-
-        # Growing around the focal point: the place under it does not move.
-        tf.delta_x = (0.5 - float(effect.get("center_x", 0.5))) * box[0] * tf.delta_scale
-        tf.delta_y = (0.5 - float(effect.get("center_y", 0.5))) * box[1] * tf.delta_scale_y
-
-        if name == "Zoom + Shake" and elapsed < duration:
-            intensity = float(effect.get("shake_intensity", 15.0))
-            shake_env = math.exp(-5.0 * progress)
-            tf.delta_x += (intensity / max(1.0, width)) * shake_env * math.sin(24.0 * math.pi * elapsed)
-            tf.delta_y += (intensity / max(1.0, height)) * shake_env * math.cos(20.0 * math.pi * elapsed)
+        return _zoom_transform(effect, name, eased, elapsed, progress, width, height, box)
 
     # --- Camera Movement ---
     elif sub == "Camera Movement":
@@ -474,12 +567,16 @@ def evaluate_visual_fx(item: Any, local_time: float, width: float = 1080.0,
     combined = VisualFXTransform()
     clip_dur = getattr(item, "duration", 1.0)
     box = None
+    moves: list[dict[str, Any]] = []
 
     for effect in effects:
         if not effect.get("enabled", True) or effect.get("category") != "Visual FX":
             continue
         if box is None:
-            box = clip_box(project, item)
+            box = clip_place(project, item)
+        if "zoom" in effect:                            # Handed down by a zoom layer above this clip.
+            moves.append(effect)
+            continue
         single = evaluate_single_effect(effect, local_time, clip_dur, width, height, box)
         if single.is_active:
             combined.is_active = True
@@ -490,6 +587,9 @@ def evaluate_visual_fx(item: Any, local_time: float, width: float = 1080.0,
             combined.delta_rotation += single.delta_rotation
             combined.delta_pitch += single.delta_pitch
             combined.delta_yaw += single.delta_yaw
+    if moves:
+        from .zoom_layer import apply as apply_layers
+        apply_layers(moves, item.transform, combined, local_time, width, height, box)
 
     return combined
 
@@ -507,6 +607,13 @@ def apply_visual_fx_to_transform(transform: Any, vfx: VisualFXTransform) -> None
     transform.rotation = transform.rotation + vfx.delta_rotation
     transform.pitch = transform.pitch + vfx.delta_pitch
     transform.yaw = transform.yaw + vfx.delta_yaw
+
+
+def _zoom_moments(found: Any, clip_dur: float) -> list[float]:
+    """Moments keyframes must hit so a zoom starts, holds and ends (or cuts back) exactly where it should."""
+    arrive = found.start + found.zoom_in
+    moments = [found.start - 0.001, found.start, arrive, arrive + found.hold, found.end, found.end + 0.001]
+    return [round(t, 5) for t in moments if 0.0 <= t <= clip_dur]
 
 
 def bake_visual_fx_to_keyframes(item: Any, effect: dict[str, Any], fps: int = 30, project: Any = None) -> bool:
@@ -527,6 +634,12 @@ def bake_visual_fx_to_keyframes(item: Any, effect: dict[str, Any], fps: int = 30
         start_t = float(effect.get("start_time", 0.0))
 
     sub = effect.get("subsection", "")
+    times = None
+    if sub == "Zooms" and effect.get("zoom_phases"):
+        from .zoom_timing import phases
+        found = phases(effect, clip_dur)
+        duration, start_t = found.total, found.start
+        times = _zoom_moments(found, clip_dur)
     is_shake = sub == "Shake / Impact Effects" or "Shake" in effect.get("name", "")
     sample_rate = 30 if is_shake else 15
     steps = max(2, int(duration * sample_rate))
@@ -537,10 +650,9 @@ def bake_visual_fx_to_keyframes(item: Any, effect: dict[str, Any], fps: int = 30
     base_x = item.transform.x
     base_y = item.transform.y
     base_rot = item.transform.rotation
-    box = clip_box(project, item)
+    box = clip_place(project, item)
 
-    for step in range(steps + 1):
-        t = start_t + step * dt
+    for t in sorted({round(start_t + step * dt, 5) for step in range(steps + 1)} | set(times or ())):
         vfx = evaluate_single_effect(effect, t, clip_dur, box=box)
         sampled_scale = base_scale * (1.0 + vfx.delta_scale)
         sampled_scale_y = base_scale_y * (1.0 + vfx.delta_scale_y)
@@ -578,11 +690,20 @@ def visual_fx_synthetic_keyframes(item: Any, sample_fps: int = 30, project: Any 
     base_y = item.transform.y
     base_rot = item.transform.rotation
 
+    size = (project.settings.width, project.settings.height) if project is not None else (1080.0, 1920.0)
     keys: dict[str, list[dict[str, Any]]] = {"scale": [], "scale_y": [], "x": [], "y": [], "rotation": []}
 
-    for step in range(steps + 1):
-        t = min(clip_dur, step * dt)
-        vfx = evaluate_visual_fx(item, t, project=project)
+    times = {min(clip_dur, step * dt) for step in range(steps + 1)}
+    for effect in effects:
+        if effect.get("zoom_phases") and effect.get("subsection") == "Zooms":
+            from .zoom_timing import phases
+            times.update(_zoom_moments(phases(effect, clip_dur), clip_dur))
+        elif "zoom" in effect:
+            from .zoom_timing import phases
+            shift = float(effect["offset"])
+            times.update(round(t + shift, 5) for t in _zoom_moments(phases(effect["zoom"], float(effect["length"])), float(effect["length"])) if 0.0 <= t + shift <= clip_dur)
+    for t in sorted(times):
+        vfx = evaluate_visual_fx(item, t, *size, project=project)
         keys["scale"].append({"time": t, "value": max(0.05, min(8.0, base_scale * (1.0 + vfx.delta_scale))), "interpolation": "Smooth"})
         keys["scale_y"].append({"time": t, "value": max(0.05, min(8.0, base_scale_y * (1.0 + vfx.delta_scale_y))), "interpolation": "Smooth"})
         keys["x"].append({"time": t, "value": max(-5.0, min(5.0, base_x + vfx.delta_x)), "interpolation": "Smooth"})

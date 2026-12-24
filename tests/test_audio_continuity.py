@@ -34,7 +34,7 @@ class AudioContinuityTests(unittest.TestCase):
         self.assertEqual(len({id(x) for x in spans(self.p).values()}), 1)
         for field, value in [('start', 5.0001), ('in_point', 11.0001), ('media_id', 'other'),
                              ('track', 'audio_2'), ('gain_db', -6), ('speed', 2), ('pan', .5),
-                             ('pitch_cents', 3), ('muted', True), ('role', 'music'),
+                             ('pitch_cents', 3), ('ear_left', 0), ('muted', True), ('role', 'music'),
                              ('fade_in', .1), ('effects', [{'name': 'Radio Voice'}])]:
             with self.subTest(field=field):
                 original = copy.deepcopy(getattr(right, field))

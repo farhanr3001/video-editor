@@ -162,7 +162,7 @@ class GpuSurfaceTests(unittest.TestCase):
             self.assertEqual(timeline.paint_track_header.call_count,calls)
             self.assertEqual([c.args[0] for c in surface.images.put.call_args_list],['headers','meters','meters'])
             image=surface.images.put.call_args.args[1]
-            self.assertTrue(any(image.pixelColor(120,y).green()>150 for y in range(image.height())))
+            self.assertTrue(any(image.pixelColor(140,y).green()>150 for y in range(image.height())))
             self.assertEqual(image.pixelColor(10,80).alpha(),0,'Meters must preserve labels underneath')
         finally:timeline.close();timeline.deleteLater()
 

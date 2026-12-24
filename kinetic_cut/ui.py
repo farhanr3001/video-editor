@@ -26,7 +26,7 @@ from .media_source import set_media_source
 from PySide6.QtWidgets import (QApplication, QCheckBox, QColorDialog, QComboBox, QDialog,
                                QDialogButtonBox, QDockWidget, QDoubleSpinBox, QFileDialog,
                                QFormLayout, QFrame, QGridLayout, QGroupBox, QHBoxLayout, QLabel,
-                               QInputDialog, QLineEdit, QListWidget, QListWidgetItem, QMainWindow, QMenu, QMessageBox, QProgressBar,
+                               QInputDialog, QLineEdit, QListWidget, QListWidgetItem, QMainWindow, QMenu, QMessageBox,
                                QPushButton, QButtonGroup, QProgressDialog, QFontComboBox, QScrollArea, QSlider, QSpinBox, QSplitter, QStatusBar, QTabWidget,
                                QTableWidget, QTableWidgetItem, QToolButton, QVBoxLayout, QWidget)
 
@@ -35,7 +35,6 @@ from .caption_process import run as transcribe
 from .controls import InspectorSection, SafeComboBox, SafeDoubleSpinBox
 from .config import (AUTOSAVE_PATH, CACHE_DIR, SESSION_LOCK_PATH, load_settings, load_templates, save_settings,
                      save_templates)
-from .exporter import PRESETS, estimate, export
 from .media import IMAGE_EXTENSIONS, AUDIO_EXTENSIONS, VIDEO_EXTENSIONS, generate_proxy, probe, waveform
 from .model import Caption, CaptionStyle, Crop, Project, TimelineItem, Transform, make_vertical_group, uid
 from .icons import lucide_icon
@@ -185,45 +184,6 @@ class CaptionPanel(QWidget):
         style.name=name; style.animation=self.animation.currentText(); style.size=self.size.value(); style.uppercase=self.upper.isChecked()
         for key,value in presets[name].items():setattr(style,key,value)
         self.changed.emit(); self.refresh()
-
-
-class ExportDialog(QDialog):
-    def __init__(self, project:Project, settings:dict, parent=None):
-        super().__init__(parent); self.project=project; self.settings=settings; self.output=""; self.share=None; self.setWindowTitle("Finish the short"); self.resize(570,440)
-        layout=QVBoxLayout(self); title=QLabel("EXPORT / DELIVER"); title.setObjectName("brand"); layout.addWidget(title)
-        form=QFormLayout(); self.preset=QComboBox(); self.preset.addItems(PRESETS.keys()); self.preset.setCurrentText("TikTok · Fast"); self.resolution=QComboBox(); self.resolution.addItems(["1080 × 1920","720 × 1280"]); self.resolution.setCurrentIndex(0 if project.settings.width==1080 else 1); self.hardware=QComboBox(); self.hardware.addItems(["Auto","CPU","NVIDIA","Intel/AMD"]); self.burn=QCheckBox("Burn captions into video"); self.burn.setChecked(True)
-        self.path=QLineEdit(str(Path.home()/"Videos"/(project.name.replace(" ","-")+".mp4"))); browse=button("Browse",self.browse); pathrow=QHBoxLayout(); pathrow.addWidget(self.path,1); pathrow.addWidget(browse)
-        self.estimate=QLabel(); form.addRow("Social preset",self.preset); form.addRow("Frame",self.resolution); form.addRow("Encoder",self.hardware); form.addRow("",self.burn); form.addRow("Save to",pathrow); form.addRow("Estimate",self.estimate); layout.addLayout(form)
-        self.progress=QProgressBar(); self.progress.setRange(0,1000); self.status=QLabel("Ready"); layout.addWidget(self.progress); layout.addWidget(self.status)
-        actions=QHBoxLayout(); self.render=button("Export video",self.begin,accent=True); actions.addWidget(self.render); layout.addLayout(actions)
-        self.preset.currentTextChanged.connect(self.refresh_estimate); self.resolution.currentTextChanged.connect(self.refresh_estimate); self.refresh_estimate()
-
-    def browse(self):
-        path,_=QFileDialog.getSaveFileName(self,"Export vertical video",self.path.text(),"MP4 video (*.mp4)")
-        if path:self.path.setText(path)
-
-    def refresh_estimate(self):
-        preset=PRESETS[self.preset.currentText()]; size,seconds=estimate(self.project,preset,self.hardware.currentText()!="CPU"); self.estimate.setText(f"≈ {size/1024/1024:.1f} MB  ·  roughly {seconds:.0f}s on this preset")
-
-    def begin(self):
-        self.output=self.path.text().strip()
-        if not self.output:return
-        if self.resolution.currentIndex()==0:self.project.settings.width,self.project.settings.height=1080,1920
-        else:self.project.settings.width,self.project.settings.height=720,1280
-        self.render.setEnabled(False); self.status.setText("Preparing FFmpeg graph…")
-        def do_export():
-            export(self.project,self.output,PRESETS[self.preset.currentText()],self.burn.isChecked(),self.hardware.currentText(),self.settings.get("ffmpeg","ffmpeg"),lambda value,text:self.signals.progress.emit((value,text)))
-            return self.output
-        worker=Worker(lambda: export(self.project,self.output,PRESETS[self.preset.currentText()],self.burn.isChecked(),self.hardware.currentText(),self.settings.get("ffmpeg","ffmpeg"),lambda value,text:worker.signals.progress.emit((value,text))) or self.output)
-        worker.signals.progress.connect(lambda x:(self.progress.setValue(round(x[0]*1000)),self.status.setText(x[1])))
-        worker.signals.result.connect(self.done); worker.signals.error.connect(self.failed); QThreadPool.globalInstance().start(worker)
-
-    def done(self,path):
-        self.output=path; self.progress.setValue(1000); self.status.setText("Finished"); self.render.setEnabled(True)
-
-    def failed(self,detail):
-        self.render.setEnabled(True); self.status.setText("Export failed"); QMessageBox.critical(self,"Export failed",detail[-2600:])
-
 
 
 class MainWindow(QMainWindow):
@@ -1195,6 +1155,10 @@ class MainWindow(QMainWindow):
         if name in GRAPHICS:
             self.add_graphic_object(name,track,start)
             return
+        from .visual_fx import VISUAL_FX_SUBSECTIONS
+        if name in VISUAL_FX_SUBSECTIONS['Zooms']:
+            from .zoom_layer import add as add_zoom
+            add_zoom(self,name,track,start); return
         track=track if track in self.project.video_tracks else self.timeline.selected_track if self.timeline.selected_track in self.project.video_tracks else self.project.video_tracks[-1]
         if self.project.track_states.get(track,{}).get("locked"):self.statusBar().showMessage("Unlock the destination track before adding a title.",4000); return
         start=self.project.playhead if start is None else max(0.,float(start)); style=copy.deepcopy(self.project.subtitle_style)
@@ -1633,8 +1597,25 @@ class MainWindow(QMainWindow):
                     fx_dict[k] = type(fx_dict[k])(v) if not isinstance(fx_dict[k], bool) else bool(v)
                 else:
                     fx_dict[k] = v
+            from .zoom_timing import configure
+            configure(fx_dict, properties)
+        from .zoom_layer import is_layer, prepare
+        from .zoom_picture import start_from_clip
+        from .zoom_timing import is_zoom
+        given = properties or {}
+        if is_layer(item):
+            if not is_zoom(fx_dict):
+                raise ValueError("A zoom layer takes zoom effects only")
+            prepare(fx_dict)
+        elif is_zoom(fx_dict) and "zoom_aim" not in given:
+            if "center_x" in given or "center_y" in given:
+                from .visual_fx import clip_place, fills_frame
+                if fills_frame(clip_place(self.project, item)):
+                    fx_dict["zoom_aim"] = True
+            else:
+                start_from_clip(self.project, item, fx_dict)
         self.commit_history()
-        item.effects = [e for e in item.effects if e.get("name") != effect]
+        item.effects = [] if is_layer(item) else [e for e in item.effects if e.get("name") != effect]
         item.effects.append(fx_dict)
         self.timeline.select_ids({item.id}, item.id)
         if hasattr(self, 'inspector') and self.inspector:
@@ -1969,7 +1950,10 @@ class MainWindow(QMainWindow):
                 self.statusBar().showMessage('Select an unlocked video or image clip to track.',5000); return
             from .tracking_ui import begin
             begin(self); return
-        from .face_filters import NAMES as FACE_NAMES
+        from .face_filters import NAMES as FACE_NAMES,SWAP as FACE_SWAP
+        if name==FACE_SWAP:
+            from .face_swap_ui import add as add_face_swap
+            add_face_swap(self); return
         if name in FACE_NAMES:
             from .face_ui import add as add_face_filter
             add_face_filter(self,name); return
@@ -1997,6 +1981,12 @@ class MainWindow(QMainWindow):
             self.statusBar().showMessage(f"Applied {name}",2500); return
         selected_candidates=[self.project.item_by_id(i) for i in self.timeline.selected_ids] if self.timeline.selected_ids else ([self.project.item_by_id(self.timeline.selected_id)] if self.timeline.selected_id else [])
         targets=[it for it in selected_candidates if it and compatible(name,it,self.project)]
+        from .visual_fx import VISUAL_FX_SUBSECTIONS
+        if name in VISUAL_FX_SUBSECTIONS['Zooms']:
+            from . import zoom_layer
+            under=[it for it in selected_candidates if zoom_layer.is_layer(it)]
+            if under and not targets:zoom_layer.change(self,under,name); return
+            if not targets and not selected_candidates:zoom_layer.add(self,name); return
         if not targets:
             self.statusBar().showMessage("Select an unlocked, compatible video or audio clip to apply "+name,4000); return
         from .blur_policy import inspector_enabled
@@ -2006,7 +1996,9 @@ class MainWindow(QMainWindow):
             from .visual_fx import VISUAL_FX_SET, default_visual_fx
             from .voice_effects import NAMES as VOICE_NAMES, default_effect as default_voice_effect
             if name in VISUAL_FX_SET:
-                item.effects.append(default_visual_fx(name))
+                from .zoom_picture import start_from_clip
+                from .zoom_timing import is_zoom
+                made=default_visual_fx(name); item.effects.append(start_from_clip(self.project,item,made) if is_zoom(made) else made)
             elif name in VOICE_NAMES:
                 item.effects.append(default_voice_effect(name))
             elif name in {"Chroma Key","Green Screen"}:
@@ -2394,7 +2386,7 @@ class MainWindow(QMainWindow):
             if not caption.is_hook:caption.style=CaptionStyle(**asdict(style))
         for key,value in template.get("settings",{}).items():
             if hasattr(self.project.settings,key):setattr(self.project.settings,key,value)
-        self.model_changed(); self.statusBar().showMessage(f"Applied template · {name}",4000)
+        self.refresh_project_settings(); self.model_changed(); self.timeline_sessions.sync(); self.statusBar().showMessage(f"Applied template · {name}",4000)
 
     @edit_only
     def open_project_settings(self):
@@ -2408,7 +2400,12 @@ class MainWindow(QMainWindow):
             raise ValueError("Use even canvas dimensions from 64–8192 pixels and a valid frame rate.")
         self.transport.pause(); self.project.name=name; self.project.settings=copy.deepcopy(settings)
         self.refresh_project_settings(); self.project_label.setText(name)
-        self.model_changed(); self.statusBar().showMessage(f"Project settings · {settings.width} × {settings.height} · {settings.fps} fps",5000)
+        self.model_changed(); self.timeline_sessions.sync(); self.statusBar().showMessage(f"Project settings · {settings.width} × {settings.height} · {settings.fps} fps",5000)
+
+    @edit_only
+    def set_timeline_size(self,width,height):
+        from .timeline_aspect import apply_size
+        return apply_size(self,width,height)
 
     def refresh_project_settings(self):
         settings=self.project.settings

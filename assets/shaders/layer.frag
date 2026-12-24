@@ -19,10 +19,15 @@ vec4 graded(vec2 point) {
     vec2 uv=cropRect.xy+point*cropRect.zw;
     vec4 c=texture(source,uv);
     vec3 rgb=c.a>0.00001?c.rgb/c.a:vec3(0);
-    rgb=clamp(rgb*max(0.0,1.0+grade.x),0.0,1.0);
-    if (abs(grade.y-1.0)>0.001) rgb=clamp((rgb-0.5)*grade.y+0.5,0.0,1.0);
-    float gray=dot(rgb,vec3(0.299,0.587,0.114));
-    rgb=mix(vec3(gray),rgb,grade.z);
+    if (abs(grade.x)>0.0001 || abs(grade.y-1.0)>0.0001 || abs(grade.z-1.0)>0.0001) {
+        // Same arithmetic as gradePixel in native/gpu_export.cpp: brightness and contrast move the
+        // light on the video scale, saturation the colour, so the viewer shows what the export writes.
+        const vec3 weights=vec3(0.2126,0.7152,0.0722);
+        float y=dot(rgb,weights);
+        float cb=(rgb.b-y)*grade.z, cr=(rgb.r-y)*grade.z;
+        y=(clamp(((16.0+219.0*y)/255.0-0.5)*grade.y+0.5+grade.x,0.0,1.0)*255.0-16.0)/219.0;
+        rgb=vec3(y+cr,y-(weights.r*cr+weights.b*cb)/weights.g,y+cb);
+    }
     return vec4(clamp(rgb,0.0,1.0),c.a);
 }
 void main() {

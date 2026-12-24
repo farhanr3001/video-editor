@@ -42,6 +42,13 @@ def face_pass_available():
         return 'face1' in resource_path('assets','native','gpu_export.modes').read_text().split()
     except OSError:return False
 
+def swap_pass_available():
+    """True when the compiled exporter can draw a new face picture per frame ('patch1')."""
+    try:
+        from .icons import resource_path
+        return 'patch1' in resource_path('assets','native','gpu_export.modes').read_text().split()
+    except OSError:return False
+
 def track_faces(project,ffmpeg,progress,cancel):
     """Before rendering: clips whose face filter was never tracked are tracked now, on the graphics card."""
     from . import face_filters,face_runtime
@@ -52,6 +59,12 @@ def track_faces(project,ffmpeg,progress,cancel):
         try:record=face_runtime.track(media,item,face_filters.guide_of(item),ffmpeg,lambda value:progress and progress(min(2.,value[0]*.02),str(value[1])),cancel or threading.Event())
         except (OSError,RuntimeError,TimeoutError,ValueError):continue
         for effect in effects:effect['analysis']=dict(record)
+
+def source_times(item,rate,retime):
+    """The source time of every output frame of this clip."""
+    first=math.ceil(item.start*float(rate)-1e-7);total=math.ceil((item.start+item.duration)*float(rate)-1e-7)-first
+    schedule=(retime or {}).get('schedule')
+    return [schedule[min(n,len(schedule)-1)] if schedule else item.in_point+((first+n)/float(rate)-item.start)*item.speed for n in range(max(1,total))]
 
 def recipe(project, preset, directory, burn_captions=True, prepared=None):
     from .exporter import _target_size
@@ -120,13 +133,21 @@ def recipe(project, preset, directory, burn_captions=True, prepared=None):
                 if not face_pass_available():raise ValueError('Face filters are drawn by the graphics card exporter, which is missing from this installation. Reinstall Kinetic Cut, or switch the face filters off to export.')
                 analysis=face_filters.tracked(item,media)
                 if not analysis:continue                                   # never tracked: the clip stays unfiltered, as in the viewer
-                first=math.ceil(item.start*float(rate)-1e-7);total=math.ceil((item.start+item.duration)*float(rate)-1e-7)-first
-                schedule=(retime or {}).get('schedule')
-                times=[schedule[min(n,len(schedule)-1)] if schedule else item.in_point+((first+n)/float(rate)-item.start)*item.speed for n in range(max(1,total))]
+                times=source_times(item,rate,retime)
                 track=face_filters.write_export_track(analysis,times,Path(directory)/f'face-{item.id}-{len(operations)}.maps')
                 data=face_filters.descriptor(effect,item)
                 operations.append(dict(kind='face',track=track,art=face_filters.artwork_file(effect,directory),w0=data['f0'],w1=data['f1'],w2=data['f2'],rect=data['f3'],
                     amount=data['f4'][0],opacity=data['f4'][2],blend=data['f4'][3],flip_x=data['flip_x'],flip_y=data['flip_y']))
+            elif name==face_filters.SWAP:
+                from . import face_swap
+                if processed:raise ValueError(FACE_CONFLICT_ERROR.replace('A face filter','Face Swap').replace('the face filter','Face Swap'))
+                if not swap_pass_available():raise ValueError('Face Swap is drawn by the graphics card exporter, which is missing from this installation. Reinstall Kinetic Cut, or switch Face Swap off to export.')
+                analysis=face_swap.prepared(effect,item,media)
+                if not analysis:continue                                   # no photo chosen yet: the clip keeps its own face, as in the viewer
+                track,index,patches=face_swap.write_export(analysis,source_times(item,rate,retime),Path(directory)/f'swap-{item.id}-{len(operations)}')
+                data=face_swap.descriptor(effect,item)
+                operations.append(dict(kind='face',track=track,art='',patches=patches,patch_index=index,w0=data['f0'],w1=data['f1'],w2=data['f2'],rect=data['f3'],
+                    amount=0.,opacity=data['f4'][2],blend=3.,flip_x=data['flip_x'],flip_y=data['flip_y']))
             elif name=='Gaussian Blur':
                 operations.append(dict(kind='blur',x=max(.01,float(effect.get('horizontal',12))),y=max(.01,float(effect.get('vertical',12))),
                     blend=max(0,min(1,float(effect.get('blend',100))/100)),reflect=effect.get('border','Reflect')=='Reflect'))
@@ -212,6 +233,8 @@ def prepare_recipe(project,preset,directory,burn_captions,prepared,ffmpeg,progre
     CPU islands are reported separately from D3D composition and NVENC encoding.
     """
     track_faces(project,ffmpeg,progress,cancel)
+    from .face_swap import prepare_export as prepare_swaps
+    prepare_swaps(project,ffmpeg,progress,cancel)
     try:
         result=recipe(project,preset,directory,burn_captions,prepared)
         result['cpu_islands']=[]

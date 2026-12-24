@@ -195,7 +195,7 @@ class NativeClips:
         for proxy in sorted((v for v in proxies if v.visible),key=lambda v:v.z):
             if proxy.record is None:
                 v=proxy.values
-                flags=sum(bit for bit,name in ((1,'audio'),(2,'selected'),(4,'hovered'),(8,'ghost'),(32,'retime'),(64,'linked'),(128,'hasEffects'),(256,'caption'),(1024,'textItem')) if v.get(name))
+                flags=sum(bit for bit,name in ((1,'audio'),(2,'selected'),(4,'hovered'),(8,'ghost'),(32,'retime'),(64,'linked'),(128,'hasEffects'),(256,'caption'),(1024,'textItem'),(2048,'noFade')) if v.get(name))
                 if v.get('effectLabel'):flags|=512
                 name=str(v.get('label','')).encode('utf-8');path=QUrl(v.get('thumbnail','')).toLocalFile().encode('utf-8')
                 proxy.record=(ClipInput(v.get('startTime',0),v.get('duration',1),v.get('laneY',0),v.get('laneHeight',60),v.get('sectionTop',0),v.get('sectionBottom',1000),v.get('sourceIn',0),v.get('sourceSpeed',1),v.get('gain',1),v.get('fadeIn',0),v.get('fadeOut',0),v.get('thumbnailAspect',16/9),hash(v.get('waveform',''))&0xffffffffffffffff,v.get('waveCount',0),v.get('waveResolution',.001),QColor(v.get('color','#3c6c90')).rgba(),flags,name,path),name,path)  # the text bytes live as long as the record

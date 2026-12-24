@@ -15,6 +15,9 @@ from .icons import lucide_icon
 from .theme_widgets import ui_color, set_ui_style
 from . import effects_library as library
 from .qt_threads import settle_notify
+from .visual_fx import VISUAL_FX_SUBSECTIONS
+
+ZOOMS = VISUAL_FX_SUBSECTIONS['Zooms']
 
 NAME = Qt.UserRole
 OPTIONAL = Qt.UserRole + 20
@@ -354,14 +357,16 @@ class EffectsBrowser(QWidget):
         if self.category() == library.RECENT: self.refresh()
 
     def recent_menu(self, point):
-        """Right-click on an effect inside Recently used."""
-        if self.category() != library.RECENT or self.search.text().strip(): return
+        """Right-click on a zoom, or on an effect inside Recently used."""
+        recent = self.category() == library.RECENT and not self.search.text().strip()
         item = self.list.itemAt(point); name = item.data(NAME) if item else ''
-        if not name: return
+        if not name or not recent and name not in ZOOMS: return
         from PySide6.QtWidgets import QMenu
         menu = QMenu(self.list)
-        menu.addAction(lucide_icon('trash-2'), 'Remove from Recently used', lambda: self.forget_used(name))
-        menu.addAction('Clear Recently used', self.clear_recent)
+        if recent:
+            menu.addAction(lucide_icon('trash-2'), 'Remove from Recently used', lambda: self.forget_used(name))
+            menu.addAction('Clear Recently used', self.clear_recent)
+        if name in ZOOMS: menu.addAction(lucide_icon('layers'), 'Add as its own layer', lambda: self.window.add_title_object(name))
         self.show_menu(menu, self.list.viewport().mapToGlobal(point)); menu.deleteLater()
 
     @staticmethod
@@ -498,6 +503,7 @@ class EffectsBrowser(QWidget):
         self.preview_button.setVisible(temporal); self.preview_button.setEnabled(temporal)
         if name in library.TRANSITION_SET: hint = 'Drag onto a cut or clip end · double-click to apply'
         elif name in TITLES or library.GROUPS.get(name) == 'Graphics': hint = 'Drag onto a video track · double-click to insert'
+        elif name in ZOOMS: hint = 'Drag onto a clip, or onto an empty track to zoom everything below it'
         else: hint = 'Drag onto a clip · double-click to apply'
         self.hint.setText(hint); self._apply_details_state()
 

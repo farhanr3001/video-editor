@@ -408,7 +408,7 @@ def exchange_code(platform: str, code: str, state: str) -> dict:
             raise ValueError(data.get('error_description') or data.get('error') or 'X token exchange failed')
         access_token, refresh_token = data['access_token'], data.get('refresh_token', '')
         expires_in = int(data.get('expires_in', 7200))
-        prof = http('GET', 'https://api.x.com/2/users/me', params={'user.fields': 'profile_image_url,username,name'},
+        prof = http('GET', 'https://api.x.com/2/users/me', params={'user.fields': 'profile_image_url,username,name,subscription_type'},
                     headers={'Authorization': f'Bearer {access_token}'}, timeout=25)
         if prof.status_code == 200:
             u = prof.json().get('data') or {}
@@ -416,6 +416,8 @@ def exchange_code(platform: str, code: str, state: str) -> dict:
             username = f"@{u['username']}" if u.get('username') else display_name
             avatar_url = u.get('profile_image_url') or ''
             extra['x_user_id'] = u.get('id', '')
+            if u.get('subscription_type'):
+                extra.update(x_plan=u['subscription_type'], x_plan_at=dt.datetime.now(dt.timezone.utc).isoformat())
         if not display_name:
             display_name, username = 'X Account', 'x'
     expires_at = (dt.datetime.now(dt.timezone.utc) + dt.timedelta(seconds=max(60, expires_in - 60))).isoformat()
@@ -431,6 +433,8 @@ def needs_relink(acc: dict) -> bool:
 
 
 def check_due(acc: dict, now: dt.datetime | None = None) -> bool:
+    if acc.get('platform') == 'x' and not acc.get('x_plan'):
+        return True
     health = acc.get('health') or {}
     try:
         checked = dt.datetime.fromisoformat(health['checked_at'])
@@ -438,6 +442,28 @@ def check_due(acc: dict, now: dt.datetime | None = None) -> bool:
         return True
     age = ((now or dt.datetime.now(dt.timezone.utc)) - checked).total_seconds()
     return health.get('status') != 'ok' or age > CHECK_TTL
+
+
+def _x_plan(acc: dict, bearer: dict) -> None:
+    """Remember which X plan the account has: paid plans may post 25,000 characters. Read once a week, as X charges for it."""
+    now = dt.datetime.now(dt.timezone.utc)
+    try:
+        if acc.get('x_plan') and now - dt.datetime.fromisoformat(acc['x_plan_at']) < dt.timedelta(days=7):
+            return
+    except (KeyError, TypeError, ValueError):
+        pass
+    try:
+        r = http('GET', 'https://api.x.com/2/users/me', params={'user.fields': 'subscription_type'}, headers=bearer, timeout=15)
+        plan = (r.json().get('data') or {}).get('subscription_type') if r.status_code == 200 else ''
+    except Exception:
+        return
+
+    def change(data):
+        target = store.account(data, acc['id'])
+        if target is not None:
+            target.update(x_plan=plan, x_plan_at=now.isoformat())
+    if plan:
+        store.update(change)
 
 
 def _save_health(account_id: str, health: dict) -> dict:
@@ -490,6 +516,8 @@ def check_account(account_id: str) -> dict:
             health['credits'] = round(float((r.json().get('data') or {})['total_balance']), 2)
         except (KeyError, TypeError, ValueError):
             pass
+    if plat == 'x':
+        _x_plan(acc, bearer)
     return _save_health(account_id, health)
 
 

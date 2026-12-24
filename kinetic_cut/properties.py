@@ -25,6 +25,9 @@ from .caption_style_dialog import TemplateCardWidget
 from .qt_threads import settle_notify
 
 
+AUDIO_VALUES={"gain_db":0.,"pan":0.,"pitch_semitones":0.,"pitch_cents":0.,"ear_left":100.,"ear_right":100.}
+
+
 class ValueRow(QWidget):
     edited=Signal(float,float)
     def __init__(self,low,high,default=0,step=.1,slider=True):
@@ -33,11 +36,12 @@ class ValueRow(QWidget):
         layout=QHBoxLayout(self); layout.setContentsMargins(0,0,0,0); layout.setSpacing(5)
         # A visible parentless control is a native top-level window, even if a
         # layout adopts it immediately afterwards. Own it before visibility.
-        self.slider=SafeSlider(Qt.Horizontal,self); self.slider.setRange(0,1000); self.slider.setVisible(slider)
+        self.slider=slider(self) if callable(slider) else SafeSlider(Qt.Horizontal,self); self.slider.setRange(0,1000); self.slider.setVisible(bool(slider))
         self.spin=SafeDoubleSpinBox(); self.spin.setRange(low,high); self.spin.setDecimals(3 if step<.1 else 2 if step<1 else 0); self.spin.setSingleStep(step); self.spin.setFixedWidth(81)
         layout.addWidget(self.slider,1); layout.addWidget(self.spin)
         reset=QToolButton(); self.reset=reset; reset.setIcon(lucide_icon("rotate-ccw","#96989f",13)); reset.setToolTip("Reset to default"); layout.addWidget(reset)
         self.low=low; self.high=high; self.default=default
+        self.linear=False; self.top=None    # linear: even steps along the whole slider, up to `top` (else the maximum)
         self._typed_changed=False; self.spin.editingFinished.connect(self.finish_numeric_edit)
         self.spin.valueChanged.connect(self.change); self.slider.valueChanged.connect(lambda v:self.spin.setValue(self.slider_to_value(v)))
         self.spin.scrubStarted.connect(lambda:self.scrub_history(True)); self.spin.scrubFinished.connect(lambda:self.scrub_history(False))
@@ -77,11 +81,15 @@ class ValueRow(QWidget):
         self.edited.emit(value,float("nan") if reset or typed else delta)
 
     def value_to_slider(self,value):
+        if self.linear:
+            top=self.high if self.top is None else min(self.high,self.top)
+            return max(0,min(1000,round(1000*(value-self.low)/max(.001,top-self.low))))
         if self.low<self.default<self.high:
             return round(500*(value-self.low)/(self.default-self.low)) if value<=self.default else round(500+500*(value-self.default)/(self.high-self.default))
         return round(1000*(value-self.low)/(self.high-self.low))
 
     def slider_to_value(self,position):
+        if self.linear:return self.low+((self.high if self.top is None else min(self.high,self.top))-self.low)*position/1000
         if self.low<self.default<self.high:
             return self.low+(self.default-self.low)*position/500 if position<=500 else self.default+(self.high-self.default)*(position-500)/500
         return self.low+(self.high-self.low)*position/1000
@@ -97,7 +105,7 @@ class PropertiesPanel(QWidget):
     def __init__(self,window):
         super().__init__(); self.window=window; self.item_id=""; self.caption_id=""; self.transition_id=""; self.updating=False
         self._title_tts_request = None
-        self.bindings=[]; self.audio_bindings=[]; self.color_bindings=[]; self.style_bindings=[]; self.style_colors=[]; self.style_combos=[]
+        self.bindings=[]; self.audio_bindings=[]; self.style_bindings=[]; self.style_colors=[]; self.style_combos=[]
         root=QVBoxLayout(self); root.setContentsMargins(0,0,0,0); root.setSpacing(0)
         self.filename=QLabel("No clip selected"); self.filename.setObjectName("inspectorFilename"); root.addWidget(self.filename)
         self.tabs=QTabWidget(); self.tabs.setDocumentMode(True); self.tabs.setIconSize(__import__('PySide6.QtCore',fromlist=['QSize']).QSize(18,18)); root.addWidget(self.tabs)
@@ -135,12 +143,12 @@ class PropertiesPanel(QWidget):
             words=QLabel(f'<b>{name}</b><br>{text}'); words.setObjectName('emptyHint'); words.setWordWrap(True); row.addWidget(words,1); box.addLayout(row)
         outer.addWidget(card); outer.addStretch(3); page.setObjectName('inspectorEmpty'); return page
 
-    def section(self,root,title,reset=None,enabled_attr=None):
+    def section(self,root,title,reset=None,enabled_attr=None,expanded=True):
         body=QWidget(); form=QFormLayout(body); form.setContentsMargins(12,8,8,12); form.setHorizontalSpacing(8); form.setVerticalSpacing(7)
         form.setLabelAlignment(Qt.AlignRight|Qt.AlignVCenter)
-        section=InspectorSection(title,body,reset_callback=reset,enabled_callback=(lambda value:self.edit_style(enabled_attr,value)) if enabled_attr else None)
+        section=InspectorSection(title,body,expanded=expanded,reset_callback=reset,enabled_callback=(lambda value:self.edit_style(enabled_attr,value)) if enabled_attr else None)
         if enabled_attr:self.style_combos.append((enabled_attr,section.enabled_button))
-        root.addWidget(section); return form
+        root.addWidget(section); form.holder=section; return form
 
     def numeric(self,form,label,attribute,low,high,default=0,step=.1,slider=True,audio=False):
         row=ValueRow(low,high,default,step,slider); form.addRow(label,row)
@@ -210,12 +218,11 @@ class PropertiesPanel(QWidget):
                 shape=item.transform.shape; item.transform=Transform(.5,.5,1); item.transform.shape=shape
             elif section=="cropping":item.crop=Crop(); item.crop_softness=0.; item.retain_image_position=False
             elif section=="composite":item.composite_mode="Normal"; item.opacity=100.
-            elif section=="colour":item.grayscale=False; item.brightness=0.; item.contrast=1.; item.saturation=1.; item.sharpen=0.; item.colour_grade={}
         self.changed.emit()
 
     def reset_audio_section(self,*attrs):
         for item in self.targets(True):
-            for attr in attrs:setattr(item,attr,0.)
+            for attr in attrs:setattr(item,attr,AUDIO_VALUES[attr])
         self.changed.emit()
 
     def edit_background_blur(self,enabled=None,strength=None):
@@ -235,11 +242,9 @@ class PropertiesPanel(QWidget):
         self.changed.emit()
 
     def build_audio(self):
-        panel=QWidget(); root=QVBoxLayout(panel); root.setContentsMargins(0,0,0,0)
-        self.volume=self.numeric(self.section(root,"Volume",lambda:self.reset_audio_section("gain_db")),"Volume","gain_db",-60,18,0,.1,audio=True)
-        self.numeric(self.section(root,"Pan",lambda:self.reset_audio_section("pan")),"Pan","pan",-1,1,0,.01,audio=True)
-        form=self.section(root,"Pitch",lambda:self.reset_audio_section("pitch_semitones","pitch_cents")); self.numeric(form,"Semi Tones","pitch_semitones",-24,24,0,1,audio=True); self.numeric(form,"Cents","pitch_cents",-100,100,0,1,audio=True)
-        root.addStretch(); return panel
+        from .audio_ui import AudioPanel
+        panel=AudioPanel(self,ValueRow); self.audio_bindings.extend(panel.rows.items()); self.volume=panel.rows["gain_db"]
+        return panel
 
     def build_audio_levels(self):
         panel=QWidget(); layout=QVBoxLayout(panel); layout.setContentsMargins(12,12,12,12); layout.setSpacing(8)
@@ -261,7 +266,7 @@ class PropertiesPanel(QWidget):
         item=self.window.project.item_by_id(self.item_id)
         audio=self.targets(True)
         track=item.track if item and item.track in self.window.project.audio_tracks else audio[0].track if audio else ""
-        left,right,clipped=levels.get(track,(0.,0.,False))
+        left,right,clipped=levels.get(track,(0.,0.,False)); self.audio.picture.set_levels(left,right)
         from .audio_levels import peak_db
         for bar,peak in zip(self.level_bars,(left,right)):
             bar.setValue(round(max(0.,min(1000.,(peak_db(peak)+60)*1000/60))))
@@ -306,12 +311,20 @@ class PropertiesPanel(QWidget):
         self.creative_panel=CreativeControls(self);root.addWidget(self.creative_panel)
         from .face_ui import FaceControls
         self.face_panel=FaceControls(self);root.addWidget(self.face_panel)
+        from .face_swap_ui import SwapControls
+        self.swap_panel=SwapControls(self);root.addWidget(self.swap_panel)
 
         # Visual FX dedicated controls
         self.vfx_panel=QWidget(); vfx_root=QVBoxLayout(self.vfx_panel); vfx_root.setContentsMargins(0,0,0,0); vfx_root.setSpacing(6)
         
+        # Zooms have their own short panel; Timing is for camera moves and shakes.
+        from .zoom_ui import ZoomControls
+        from .zoom_presets import ZoomPresetStrip
+        self.zoom_controls=ZoomControls(self); vfx_root.addWidget(self.zoom_controls)
+        self.zoom_presets=ZoomPresetStrip(self); self.zoom_preset_section=InspectorSection("Saved Zooms",self.zoom_presets); self.zoom_preset_section.reset_button.hide(); vfx_root.addWidget(self.zoom_preset_section)
+
         # 1. Timing & Easing
-        timing_form=self.section(vfx_root,"Timing & Easing",self.reset_vfx_timing)
+        timing_form=self.vfx_timing_form=self.section(vfx_root,"Timing & Easing",self.reset_vfx_timing)
         self.vfx_timing_mode=SafeComboBox(); self.vfx_timing_mode.addItems(["At Clip Start","At Clip End","Custom / Playhead","Entire Clip"])
         self.vfx_timing_mode.currentTextChanged.connect(self.on_vfx_timing_mode_changed); timing_form.addRow("Trigger Point",self.vfx_timing_mode)
         start_host=QWidget(); start_hlayout=QHBoxLayout(start_host); start_hlayout.setContentsMargins(0,0,0,0); start_hlayout.setSpacing(4)
@@ -324,7 +337,7 @@ class PropertiesPanel(QWidget):
         start_hlayout.addWidget(self.vfx_start_time,1); start_hlayout.addWidget(self.vfx_timing_popout_start)
         timing_form.addRow("Start Offset (s)",start_host)
         dur_host=QWidget(); dur_hlayout=QHBoxLayout(dur_host); dur_hlayout.setContentsMargins(0,0,0,0); dur_hlayout.setSpacing(4)
-        self.vfx_duration=ValueRow(0.05,30.0,1.0,0.05,True); self.vfx_duration.edited.connect(lambda v,d:self.edit_effect("duration",v))
+        self.vfx_duration=ValueRow(0.05,30.0,1.0,0.05,True); self.vfx_duration.linear=True; self.vfx_duration.edited.connect(lambda v,d:self.edit_effect("duration",v))
         self.vfx_timing_popout=QToolButton()
         self.vfx_timing_popout.setIcon(lucide_icon("external-link","#ffffff",13))
         self.vfx_timing_popout.setToolTip("Open Visual FX Timing & Range Editor")
@@ -338,23 +351,15 @@ class PropertiesPanel(QWidget):
         timing_form.addRow("Quick Presets",dur_chips)
         self.vfx_easing=SafeComboBox(); self.vfx_easing.addItems(["Smooth","Ease Out","Ease In","Linear","Snap","Bounce"])
         self.vfx_easing.currentTextChanged.connect(lambda v:self.edit_effect("easing",v)); timing_form.addRow("Motion Curve",self.vfx_easing)
-        self.vfx_zoom_return=QCheckBox("Return to Normal (Ease Out)")
-        self.vfx_zoom_return.setToolTip("Return to 1.0x neutral scale by easing out after zoom peak")
-        self.vfx_zoom_return.toggled.connect(lambda v:[self.edit_effect("zoom_return",v),self.refresh_effect()])
-        timing_form.addRow("",self.vfx_zoom_return)
-        self.vfx_zoom_hold=ValueRow(0.0,5.0,0.15,0.05,True); self.vfx_zoom_hold.edited.connect(lambda v,d:self.edit_effect("zoom_hold_duration",v))
-        timing_form.addRow("Hold Duration (s)",self.vfx_zoom_hold)
-        self.vfx_zoom_attack=ValueRow(0.01,5.0,0.25,0.05,True); self.vfx_zoom_attack.edited.connect(lambda v,d:self.edit_effect("zoom_attack_duration",v))
-        timing_form.addRow("Attack / Zoom In (s)",self.vfx_zoom_attack)
         self.vfx_show_overlay=QCheckBox("Show Timeline Overlay")
-        self.vfx_show_overlay.setToolTip("Display visual effect duration and hold clamper overlay along the top of the media item on the timeline")
+        self.vfx_show_overlay.setToolTip("Show where the effect is along the top of the clip on the timeline")
         self.vfx_show_overlay.toggled.connect(lambda v:self.edit_effect("show_timeline_overlay",v))
         timing_form.addRow("",self.vfx_show_overlay)
 
         # 2. Zooms Group
         self.vfx_zoom_panel=QWidget(); zoom_vbox=QVBoxLayout(self.vfx_zoom_panel); zoom_vbox.setContentsMargins(0,0,0,0)
-        zoom_form=self.section(zoom_vbox,"Zoom Settings",self.reset_vfx_zoom)
-        self.vfx_zoom_start=ValueRow(0.1,5.0,1.0,0.05,True); self.vfx_zoom_start.edited.connect(lambda v,d:self.edit_effect("zoom_start",v)); zoom_form.addRow("Start Scale",self.vfx_zoom_start)
+        zoom_form=self.section(zoom_vbox,"More",self.reset_vfx_zoom,expanded=False)
+        self.vfx_zoom_start=ValueRow(0.1,5.0,1.0,0.05,True); self.vfx_zoom_start.edited.connect(lambda v,d:self.edit_effect("zoom_start",v)); where=self.zoom_controls.where; where.addRow("Start Scale",self.vfx_zoom_start)
         self.vfx_zoom_form=zoom_form
         def pair(low,high,default,step,first,second,between=None):
             # Two short number boxes on one line, as in Transform > Zoom.
@@ -368,17 +373,21 @@ class PropertiesPanel(QWidget):
         self.vfx_zoom_link.setToolTip("Link Target Scale X/Y. Unlink to stretch only the width or only the height."); self.vfx_zoom_link.setAccessibleName("Link Target Scale X and Y")
         self.vfx_zoom_link.toggled.connect(lambda v:self.edit_effect("zoom_linked",v))
         target_row,(self.vfx_zoom_target,self.vfx_zoom_target_y)=pair(0.1,5.0,1.35,0.05,"zoom_target","zoom_target_y",self.vfx_zoom_link)
-        target_row.setToolTip("How big the clip is when the zoom arrives. You can also drag the box handles in the viewer.")
-        zoom_form.addRow("Target Scale",target_row)
+        target_row.setToolTip("How big the picture is when the zoom arrives. The same as dragging the corners of the box.")
+        where.insertRow(where.rowCount()-1,"Target Scale",target_row)
         focal_row,(self.vfx_center_x,self.vfx_center_y)=pair(0.0,1.0,0.5,0.01,"center_x","center_y")
-        focal_row.setToolTip("The place in the clip the zoom moves towards: 0 is the left or top edge, 1 the right or bottom. You can also drag the blue circle in the viewer.")
-        zoom_form.addRow("Focal Point",focal_row)
+        focal_row.setToolTip("The place in the picture the zoom goes to: 0 is the left or top edge, 1 the right or bottom. The same as dragging the box.")
+        where.insertRow(where.rowCount()-1,"Focal Point",focal_row)
+        from . import zoom_timing
+        self.zoom_controls.zoom_in=self.zoom_controls.make_row("Zoom In","How long it takes to get there, in seconds. The zoom keeps its length",zoom_timing.set_zoom_in,zoom_timing.RAMP,zoom_form)
         focal_chips=QWidget(); focal_layout=QHBoxLayout(focal_chips); focal_layout.setContentsMargins(0,0,0,0); focal_layout.setSpacing(4)
         for label,(fx,fy) in [("Center",(0.5,0.5)),("Face",(0.5,0.35)),("Left",(0.3,0.5)),("Right",(0.7,0.5))]:
             b=QPushButton(label); b.setFixedHeight(22); b.setProperty('compact',True); b.clicked.connect(lambda _,px=fx,py=fy:[self.vfx_center_x.change(px,True),self.edit_effect("center_x",px),self.vfx_center_y.change(py,True),self.edit_effect("center_y",py)]); focal_layout.addWidget(b)
-        zoom_form.addRow("Focal Presets",focal_chips)
+        where.insertRow(where.rowCount()-1,"",focal_chips)
         self.vfx_bounce_amp=ValueRow(0.0,1.0,0.25,0.02,True); self.vfx_bounce_amp.edited.connect(lambda v,d:self.edit_effect("bounce_amplitude",v)); zoom_form.addRow("Bounce Spring",self.vfx_bounce_amp)
         self.vfx_shake_int=ValueRow(0.0,80.0,15.0,1.0,True); self.vfx_shake_int.edited.connect(lambda v,d:self.edit_effect("shake_intensity",v)); zoom_form.addRow("Arrival Shake",self.vfx_shake_int)
+        self.vfx_zoom_overlay=QCheckBox("Show Timeline Overlay"); self.vfx_zoom_overlay.setToolTip(self.vfx_show_overlay.toolTip())
+        self.vfx_zoom_overlay.toggled.connect(lambda v:self.edit_effect("show_timeline_overlay",v)); zoom_form.addRow("",self.vfx_zoom_overlay)
         vfx_root.addWidget(self.vfx_zoom_panel)
 
         # 3. Camera Movement Group
@@ -407,10 +416,11 @@ class PropertiesPanel(QWidget):
         vfx_root.addWidget(self.vfx_shake_panel)
 
         # 5. Keyframe Action Buttons
-        actions_box=QHBoxLayout()
+        self.vfx_actions=QWidget(); actions_box=QHBoxLayout(self.vfx_actions); actions_box.setContentsMargins(0,0,0,0)
         self.vfx_bake_btn=QPushButton("Convert to Keyframes"); self.vfx_bake_btn.setIcon(lucide_icon("sliders-horizontal")); self.vfx_bake_btn.setToolTip("Bake this procedural effect into timeline keyframe curves for fine-tuning"); self.vfx_bake_btn.clicked.connect(self.bake_vfx_effect); actions_box.addWidget(self.vfx_bake_btn)
         self.vfx_reset_btn=QPushButton("Reset Defaults"); self.vfx_reset_btn.setIcon(lucide_icon("rotate-ccw")); self.vfx_reset_btn.setToolTip("Restore default parameters for this Visual FX effect"); self.vfx_reset_btn.clicked.connect(self.reset_vfx_defaults); actions_box.addWidget(self.vfx_reset_btn)
-        vfx_root.addLayout(actions_box)
+        vfx_root.addWidget(self.vfx_actions)
+        zoom_form.holder.toggle.toggled.connect(lambda opened:self.vfx_actions.setVisible(opened or not self.vfx_zoom_panel.isVisibleTo(self.vfx_panel)))
         root.addWidget(self.vfx_panel)
 
         self.effect_note=QLabel(); self.effect_note.setWordWrap(True); self.effect_note.setObjectName("emptyState"); root.addWidget(self.effect_note)
@@ -424,20 +434,15 @@ class PropertiesPanel(QWidget):
         begin(self.window,reanalyse=True)
 
     def build_colors(self):
-        panel=QWidget(); root=QVBoxLayout(panel); root.setContentsMargins(0,0,0,0)
-        self.advanced_colours=QPushButton("Advanced Colours…")
-        self.advanced_colours.setToolTip("Grade the selected clip with colour wheels, tone controls and presets.")
-        self.advanced_colours.clicked.connect(self.open_advanced_colours)
+        from .colour_ui import ColourPanel, put, reset, wear
+        panel=ColourPanel(self,ValueRow); self.grayscale=panel.grayscale; self.advanced_colours=panel.advanced_button
         self.advanced_colours.setEnabled(False)
-        root.addWidget(self.advanced_colours)
-        presets=QHBoxLayout(); presets.addWidget(QLabel("Presets"))
-        for label,values in [("Neutral",(False,0,1,1,0)),("HD Pop",(False,.04,1.16,1.12,.35)),("Cinematic",(False,-.03,1.12,.82,.18)),("B&W",(True,0,1.08,0,.2))]:
-            button=QPushButton(label); button.clicked.connect(lambda _,v=values:self.apply_color_preset(v)); presets.addWidget(button)
-        root.addLayout(presets); form=self.section(root,"Colour",lambda:self.reset_clip_section("colour"))
-        self.grayscale=QCheckBox("Black & White"); self.grayscale.toggled.connect(lambda v:self.edit_color("grayscale",v)); form.addRow("",self.grayscale)
-        for label,attr,lo,hi,default,step in [("Brightness","brightness",-.5,.5,0,.01),("Contrast","contrast",0,2,1,.01),("Saturation","saturation",0,2,1,.01),("Sharpen","sharpen",0,2,0,.01)]:
-            row=ValueRow(lo,hi,default,step); form.addRow(label,row); self.color_bindings.append((attr,row)); row.edited.connect(lambda value,delta,a=attr,r=row:self.edit_color(a,value,delta,r.mixed))
-        root.addStretch(); return panel
+        panel.edited.connect(lambda key,value:self.edit_color(lambda item:put(item,key,value)))
+        panel.black_white.connect(lambda on:self.edit_color(lambda item:setattr(item,"grayscale",on)))
+        panel.look.connect(lambda look:self.edit_color(lambda item:wear(item,look)))
+        panel.cleared.connect(lambda group:self.edit_color(lambda item:reset(item,group)))
+        panel.advanced.connect(self.open_advanced_colours)
+        return panel
 
     def grade_target(self):
         from .missing_media import unavailable
@@ -474,14 +479,11 @@ class PropertiesPanel(QWidget):
             item.colour_grade=dialog.current
             self.changed.emit()
 
-    def edit_color(self,attr,value,delta=float("nan"),mixed=False):
+    def edit_color(self,change):
+        """Apply `change` to every selected clip as one edit."""
         if self.updating:return
         self.window.flush_text_edit()
-        for item in self.targets(False):setattr(item,attr,value)
-        self.changed.emit()
-
-    def apply_color_preset(self,values):
-        for item in self.targets(False):item.grayscale,item.brightness,item.contrast,item.saturation,item.sharpen=values
+        for item in self.targets(False):change(item)
         self.changed.emit()
 
     def targets(self,audio=None):
@@ -521,7 +523,7 @@ class PropertiesPanel(QWidget):
 
     def set_property(self,item,attr,value):
         p=self.window.project; m=p.media_by_id(item.media_id); w=max(1,m.width if m else 1920); h=max(1,m.height if m else 1080)
-        bounds={"gain_db":(-60,18),"pan":(-1,1),"pitch_semitones":(-24,24),"pitch_cents":(-100,100)}
+        bounds={"gain_db":(-60,18),"pan":(-1,1),"pitch_semitones":(-24,24),"pitch_cents":(-100,100),"ear_left":(0,100),"ear_right":(0,100)}
         if attr in bounds:value=max(bounds[attr][0],min(bounds[attr][1],value))
         if attr=="position_x":item.transform.x=.5+value/p.settings.width
         elif attr=="position_y":item.transform.y=.5-value/p.settings.height
@@ -537,12 +539,12 @@ class PropertiesPanel(QWidget):
 
     def edit_property(self,attr,value,delta,mixed=False):
         if self.updating:return
-        audio=attr in {"gain_db","pan","pitch_semitones","pitch_cents"}
+        audio=attr in AUDIO_VALUES
         self.window.flush_text_edit()
         targets=self.targets(audio)
         for item in targets:
             desired=self.property_value(item,attr)+delta if len(targets)>1 and math.isfinite(delta) else value
-            row=next((r for a,r in self.bindings+self.audio_bindings+self.color_bindings if a==attr),None)
+            row=next((r for a,r in self.bindings+self.audio_bindings if a==attr),None)
             if row:desired=max(row.low,min(row.high,desired))
             self.set_property(item,attr,desired)
         self.changed.emit()
@@ -606,14 +608,16 @@ class PropertiesPanel(QWidget):
             if self.title_text.toPlainText()!=item.title_text:self.title_text.blockSignals(True); self.title_text.setPlainText(item.title_text); self.title_text.moveCursor(QTextCursor.End); self.title_text.blockSignals(False)
             for index in range(4):self._tab_enabled(index,index==0)
             self.tabs.setCurrentIndex(0); self.updating=False; self.relocate_style(); self.refresh_title(); return
-        if item and item.role=="graphic":
+        from .zoom_layer import is_layer,label as zoom_label
+        layer=is_layer(item)       # A zoom on its own lane has only the Effects tab.
+        if item and item.role=="graphic" and not layer:
             self.caption_id=""; self.updating=True; self.video_stack.setCurrentIndex(3); self.filename.setText(f"Graphic — {item.graphic_type or 'Graphic'}")
             for index in range(4):self._tab_enabled(index,index==0)
             self.tabs.setCurrentIndex(0); self.updating=False; self.relocate_style(); self.refresh_graphic(); return
         if self.caption_id and not item and self.current_caption() and self.window.timeline.selected_caption==self.caption_id:self.refresh_caption(); return
         self.caption_id=""; self.video_stack.setCurrentIndex(0); self.updating=True
         primary_audio=bool(item and item.track in p.audio_tracks)
-        audio=primary_audio or bool(self.targets(True)); video=bool(item and not primary_audio)
+        audio=not layer and (primary_audio or bool(self.targets(True))); video=bool(item and not primary_audio and not layer)
         has_effects=bool(item and item.effects)
         self.video.setVisible(video); self.audio.setVisible(audio); self.effects.setVisible(has_effects); self.colors.setVisible(video)
         self.video.setEnabled(video); self.audio.setEnabled(audio); self.effects.setEnabled(has_effects); self.colors.setEnabled(video)
@@ -623,8 +627,9 @@ class PropertiesPanel(QWidget):
         # Keep tab selection stable across video/empty selections. Disabling a
         # tab makes Qt silently choose another one and loses the user's choice.
         self.audio_subtabs.widget(1).setEnabled(audio)
-        if item and item_id!=previous_item:self.tabs.setCurrentIndex(1 if primary_audio else 0)
-        self.filename.setText(p.media_by_id(item.media_id).name if item and p.media_by_id(item.media_id) else "No clip selected")
+        if layer:self.tabs.setCurrentIndex(2)
+        elif item and item_id!=previous_item:self.tabs.setCurrentIndex(1 if primary_audio else 0)
+        self.filename.setText(zoom_label(item) if layer else p.media_by_id(item.media_id).name if item and p.media_by_id(item.media_id) else "No clip selected")
         if not item:
             # Nothing selected: the Video tab, showing what the Inspector is for, never a stale or disabled tab.
             self.video_stack.setCurrentIndex(self.empty_index); self._tab_enabled(0,True); self.tabs.setCurrentIndex(0)
@@ -637,11 +642,11 @@ class PropertiesPanel(QWidget):
             self.background_blur_enabled.setToolTip("Remove the Gaussian Blur effect to enable inspector blur." if blocked else "Enable background blur for this clip.")
             self.background_blur_strength.setEnabled(bg.get("enabled",False) and not blocked)
             self.background_blur_strength.set_values([bg.get("horizontal",12.)])
-            for attr,row in self.bindings+self.audio_bindings:row.set_values([self.property_value(i,attr) for i in self.targets(attr in {"gain_db","pan","pitch_semitones","pitch_cents"})])
-            for attr,row in self.color_bindings:row.set_values([getattr(i,attr) for i in self.targets(False)])
-            self.grayscale.setChecked(item.grayscale)
+            for attr,row in self.bindings+self.audio_bindings:row.set_values([self.property_value(i,attr) for i in self.targets(attr in AUDIO_VALUES)])
+            if video:self.colors.refresh(item,self.targets(False),source)
+            self.audio.refresh(self.targets(True))
             self.link.setChecked(item.transform.scale_linked); self.flip_h.setChecked(item.transform.flip_horizontal); self.flip_v.setChecked(item.transform.flip_vertical); self.retain.setChecked(item.retain_image_position); self.mode.setCurrentText(item.composite_mode)
-            if not self.tabs.isTabEnabled(self.tabs.currentIndex()):self.tabs.setCurrentIndex(1 if audio else 0)
+            if not self.tabs.isTabEnabled(self.tabs.currentIndex()):self.tabs.setCurrentIndex(2 if layer else 1 if audio else 0)
             effect_index=self.effect_picker.currentIndex(); self.effect_picker.clear()
             for effect in item.effects:self.effect_picker.addItem(effect.get("name","Gaussian Blur"))
             self.effect_picker.setCurrentIndex(max(0,min(effect_index,len(item.effects)-1)))
@@ -650,13 +655,27 @@ class PropertiesPanel(QWidget):
     def effect(self):
         item=self.window.project.item_by_id(self.item_id); index=self.effect_picker.currentIndex()
         return item.effects[index] if item and 0<=index<len(item.effects) else None
+    def show_zoom_place(self,effect):
+        """Start Scale, Target Scale and Focal Point, also while the box is dragged."""
+        from .visual_fx import zoom_targets
+        from .zoom_layer import is_layer
+        from .zoom_timing import is_zoom,ZOOM_OUTS
+        if not is_zoom(effect):return
+        far=is_layer(self.window.project.item_by_id(self.item_id)); target_x,target_y=zoom_targets(effect)
+        for box in (self.vfx_center_x,self.vfx_center_y):
+            box.updating=True; box.spin.setRange(-5. if far else 0.,6. if far else 1.); box.updating=False
+        for box,value in ((self.vfx_zoom_start,effect.get("zoom_start",1.)),(self.vfx_zoom_target,target_x),(self.vfx_zoom_target_y,target_y),
+                          (self.vfx_center_x,effect.get("center_x",.5)),(self.vfx_center_y,effect.get("center_y",.5))):
+            if not (box.spin._typing or box.spin._committing_typed_value):box.set_values([value])
+        self.vfx_zoom_link.blockSignals(True); self.vfx_zoom_link.setChecked(bool(effect.get("zoom_linked",True))); self.vfx_zoom_link.blockSignals(False)
+
     def refresh_effect(self,*_):
         from .effects import ADJUSTABLE, DESCRIPTIONS
         from .visual_fx import VISUAL_FX_SET, SUBSECTION_BY_EFFECT
         effect=self.effect()
         self.voice_panel.refresh(effect)
         self.creative_panel.refresh(effect)
-        self.face_panel.refresh(effect)
+        self.face_panel.refresh(effect);self.swap_panel.refresh(effect)
         self.attached_panel.refresh(effect)
         tracking=bool(effect and effect.get('name')=='Object Tracking')
         self.tracking_panel.setVisible(tracking)
@@ -664,8 +683,8 @@ class PropertiesPanel(QWidget):
         if not effect:
             self.vfx_panel.hide(); return
         from .creative_effects import NAMES as CREATIVE_NAMES
-        from .face_filters import NAMES as FACE_NAMES
-        if effect.get('name') in CREATIVE_NAMES or effect.get('name')=='Attach Image' or effect.get('name') in FACE_NAMES:
+        from .face_filters import NAMES as FACE_NAMES,SWAP as FACE_SWAP
+        if effect.get('name') in CREATIVE_NAMES or effect.get('name')=='Attach Image' or effect.get('name') in FACE_NAMES or effect.get('name')==FACE_SWAP:
             self.vfx_panel.hide();self.effect_detail.hide();self.key_panel.hide();self.effect_amount_panel.hide();self.effect_note.hide()
             previous=self.updating;self.updating=True
             self.effect_enabled.setText(effect['name']);self.effect_enabled.setChecked(effect.get('enabled',True));self.updating=previous;return
@@ -688,49 +707,33 @@ class PropertiesPanel(QWidget):
             item = self.window.project.item_by_id(self.item_id) if hasattr(self.window, "project") else None
             clip_dur = max(0.05, float(item.duration)) if item else 3600.0
 
-            # Clamp sliders/spinboxes to max length of media item
-            self.vfx_duration.set_maximum(clip_dur)
-            self.vfx_start_time.set_maximum(clip_dur)
-
-            # Clamp existing values if they exceed media length
-            cur_dur = min(clip_dur, max(0.05, float(effect.get("duration", 1.0))))
-            cur_start = min(clip_dur, max(0.0, float(effect.get("start_time", 0.0))))
-            if effect.get("duration") != cur_dur:
-                effect["duration"] = cur_dur
-            if effect.get("start_time") != cur_start:
-                effect["start_time"] = cur_start
-
-            mode_map={"clip_start":"At Clip Start","clip_end":"At Clip End","playhead":"Custom / Playhead","entire_clip":"Entire Clip"}
-            self.vfx_timing_mode.setCurrentText(mode_map.get(effect.get("timing_mode","clip_start"),"At Clip Start"))
-            self.vfx_start_time.set_values([cur_start])
-            self.vfx_duration.set_values([cur_dur])
-            self.vfx_easing.setCurrentText(effect.get("easing","Smooth"))
-
-            from .visual_fx import ZOOM_IN_EFFECTS
             name = effect.get("name", "")
-            is_zoom_in = name in ZOOM_IN_EFFECTS
-            has_return = is_zoom_in and bool(effect.get("zoom_return", False))
-            self.vfx_zoom_return.setVisible(is_zoom_in)
-            self.vfx_zoom_hold.setVisible(has_return)
-            self.vfx_zoom_attack.setVisible(has_return)
-            self.vfx_show_overlay.setVisible(True)
-            self.vfx_show_overlay.setChecked(bool(effect.get("show_timeline_overlay", True)))
-            self.vfx_zoom_hold.set_maximum(cur_dur)
-            self.vfx_zoom_attack.set_maximum(cur_dur)
-            if is_zoom_in:
-                self.vfx_zoom_return.setChecked(bool(effect.get("zoom_return", False)))
-                hold_v = float(effect.get("zoom_hold_duration", 0.15))
-                self.vfx_zoom_hold.set_values([hold_v])
-                def_att = round(max(0.01, (cur_dur - hold_v) / 2.0), 3)
-                self.vfx_zoom_attack.set_values([float(effect.get("zoom_attack_duration", def_att))])
-            self.vfx_zoom_start.set_values([effect.get("zoom_start",1.0)])
-            from .visual_fx import zoom_targets
-            target_x,target_y=zoom_targets(effect)
-            self.vfx_zoom_target.set_values([target_x]); self.vfx_zoom_target_y.set_values([target_y])
-            self.vfx_zoom_link.blockSignals(True); self.vfx_zoom_link.setChecked(bool(effect.get("zoom_linked",True))); self.vfx_zoom_link.blockSignals(False)
+            zoom = sub == "Zooms"
+            self.zoom_preset_section.setVisible(zoom); self.zoom_presets.show_effect(effect)
+            self.zoom_controls.refresh(effect)
+            self.vfx_timing_form.holder.setVisible(not zoom)
+            self.vfx_actions.setVisible(not zoom or self.vfx_zoom_form.holder.toggle.isChecked())
+            for box in (self.vfx_show_overlay, self.vfx_zoom_overlay): box.setChecked(bool(effect.get("show_timeline_overlay", True)))
+            if not zoom:
+                from .zoom_ui import slider_top
+                # Clamp sliders/spinboxes to max length of media item
+                self.vfx_duration.set_maximum(clip_dur)
+                self.vfx_start_time.set_maximum(clip_dur)
+                # Clamp existing values if they exceed media length
+                cur_dur = min(clip_dur, max(0.05, float(effect.get("duration", 1.0))))
+                cur_start = min(clip_dur, max(0.0, float(effect.get("start_time", 0.0))))
+                if effect.get("duration") != cur_dur:
+                    effect["duration"] = cur_dur
+                if effect.get("start_time") != cur_start:
+                    effect["start_time"] = cur_start
+                mode_map={"clip_start":"At Clip Start","clip_end":"At Clip End","playhead":"Custom / Playhead","entire_clip":"Entire Clip"}
+                self.vfx_timing_mode.setCurrentText(mode_map.get(effect.get("timing_mode","clip_start"),"At Clip Start"))
+                self.vfx_start_time.set_values([cur_start])
+                self.vfx_duration.top = slider_top(cur_dur, clip_dur, 10.)
+                self.vfx_duration.set_values([cur_dur])
+                self.vfx_easing.setCurrentText(effect.get("easing","Smooth"))
+            self.show_zoom_place(effect)
             self.vfx_zoom_form.setRowVisible(self.vfx_bounce_amp,name=="Zoom Bounce"); self.vfx_zoom_form.setRowVisible(self.vfx_shake_int,name=="Zoom + Shake")
-            self.vfx_center_x.set_values([effect.get("center_x",0.5)])
-            self.vfx_center_y.set_values([effect.get("center_y",0.5)])
             self.vfx_bounce_amp.set_values([effect.get("bounce_amplitude",0.25)])
             self.vfx_shake_int.set_values([effect.get("shake_intensity",15.0)])
             self.vfx_pan_x_start.set_values([effect.get("pan_x_start",0.0)])
@@ -777,7 +780,12 @@ class PropertiesPanel(QWidget):
         self.vfx_duration.setEnabled(mode!="entire_clip")
 
     def reset_vfx_timing(self):
-        self.edit_effect("timing_mode","clip_start"); self.edit_effect("start_time",0.0); self.edit_effect("duration",1.0); self.edit_effect("easing","Smooth"); self.edit_effect("zoom_return",False); self.edit_effect("zoom_hold_duration",0.15); self.edit_effect("zoom_attack_duration",0.25); self.edit_effect("show_timeline_overlay",True); self.refresh_effect()
+        effect=self.effect()
+        if not effect:return
+        from .visual_fx import default_visual_fx
+        d=default_visual_fx(effect.get("name",""))
+        for k in ("timing_mode","start_time","duration","easing","show_timeline_overlay"):self.edit_effect(k,d[k])
+        self.refresh_effect()
 
     def reset_vfx_zoom(self):
         effect=self.effect()
@@ -812,8 +820,16 @@ class PropertiesPanel(QWidget):
         if not effect:return
         from .visual_fx import default_visual_fx
         d=default_visual_fx(effect.get("name",""))
-        for k,v in d.items():
-            if k not in ("name","category","subsection"):self.edit_effect(k,v)
+        if d["subsection"]=="Zooms":
+            # Together: a zoom's parts only make sense as a set.
+            from .zoom_picture import start_from_clip
+            for owner,target in self.effect_targets():
+                for key in ("zoom_target_y","zoom_out_easing","zoom_settle","zoom_preset_id","zoom_aim"):target.pop(key,None)
+                target.update({**d,"enabled":target.get("enabled",True),"zoom_linked":True}); start_from_clip(self.window.project,owner,target)
+            self.changed.emit()
+        else:
+            for k,v in d.items():
+                if k not in ("name","category","subsection"):self.edit_effect(k,v)
         self.refresh_effect()
 
     def swap_ken_burns(self):
@@ -885,9 +901,10 @@ class PropertiesPanel(QWidget):
             from .visual_fx import zoom_targets
             pairs=[zoom_targets(effect) for _,effect in self.effect_targets()]
             self.vfx_zoom_target.set_values([p[0] for p in pairs]); self.vfx_zoom_target_y.set_values([p[1] for p in pairs])
+        if key in {'zoom_start','zoom_target','zoom_target_y','zoom_linked','center_x','center_y'}:self.zoom_controls.refresh(primary)
         if key=="enabled" and primary.get("name")=="Auto Duck":
             self.window.duck.setChecked(any(e.get("name")=="Auto Duck" and e.get("enabled",True) for item in self.window.project.timeline for e in item.effects))
-        if key in ("start_time", "duration", "zoom_return", "zoom_hold_duration", "zoom_attack_duration", "show_timeline_overlay"):
+        if key in ("start_time", "duration", "show_timeline_overlay"):
             if hasattr(self.window, "timeline") and hasattr(self.window.timeline, "flash_vfx_overlay"):
                 self.window.timeline.flash_vfx_overlay(self.item_id)
         self.changed.emit()
@@ -909,6 +926,9 @@ class PropertiesPanel(QWidget):
         self.changed.emit()
     def remove_effect(self):
         targets=self.effect_targets()
+        from .zoom_layer import is_layer
+        if targets and is_layer(targets[0][0]):
+            self.window.delete_selected(); return      # Without its zoom the clip would do nothing.
         for item,effect in targets:
             if effect.get("before"):
                 from .effects import toggle_preset, preset_owner

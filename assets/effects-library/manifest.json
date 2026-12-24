@@ -2112,6 +2112,15 @@
       "temporal": false,
       "engine": "Qt Quick / Direct3D 11 motion stage",
       "source": "designed motion graphics"
+    },
+    "Face Swap": {
+      "version": 2,
+      "category": "Face Filters",
+      "thumbnail": "20adec0d2d6faa2c.webp",
+      "preview": null,
+      "temporal": false,
+      "engine": "Qt Quick / Direct3D 11 motion stage",
+      "source": "designed motion graphics"
     }
   }
 }

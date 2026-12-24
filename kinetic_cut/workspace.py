@@ -947,7 +947,7 @@ class DeliveryPage:
         self.timeline_selector=TimelineCombo(window)
         form.addRow('Timeline:',self.timeline_selector)
         form.addRow("File Name",self.name); form.addRow("Location",self.location); form.addRow("",browse)
-        self.codec=SafeComboBox(); self.codec.addItems(["H.264","H.265"]); self.resolution=SafeComboBox(); self.resolution.addItems(["1080 × 1920","720 × 1280"]); self.fps=SafeComboBox(); self.fps.addItems(["60","30"]); self.hardware=SafeComboBox(); self.hardware.addItems(["Auto","NVIDIA","Intel","AMD","CPU"])
+        self.codec=SafeComboBox(); self.codec.addItems(["H.264","H.265"]); self.resolution=SafeComboBox(); self.fps=SafeComboBox(); self.fps.addItems(["60","30"]); self.hardware=SafeComboBox(); self.hardware.addItems(["Auto","NVIDIA","Intel","AMD","CPU"])
         form.addRow("Format",QLabel("MP4")); form.addRow("Codec",self.codec); form.addRow("Encoder",self.hardware); form.addRow("Resolution",self.resolution); form.addRow("Frame Rate",self.fps)
         self.quality=SafeComboBox(); self.quality.addItems(['Automatic quality (recommended)','Custom bitrate'])
         self.quality.setToolTip('Automatic quality preserves detail and lets file size vary. Bitrate controls compression and file size; it is not a render-speed control.')
@@ -1042,18 +1042,25 @@ class DeliveryPage:
         rate=automatic_bitrate(target,codec) if automatic else self.bitrate.value()
         return ExportPreset('Custom Export',codec,rate,192,'Custom','auto' if automatic else 'bitrate')
     def sync_project_settings(self):
+        from .timeline_aspect import describe
         settings=self.window.project.settings; key=(settings.width,settings.height,settings.fps)
         if getattr(self,"_project_format",None)==key:return
         self._project_format=key; self.resolution.blockSignals(True); self.fps.blockSignals(True)
-        self.resolution.clear(); self.resolution.addItem(f"Project · {settings.width} × {settings.height}",(settings.width,settings.height))
-        smaller=(max(64,round(settings.width/3)*2),max(64,round(settings.height/3)*2))
+        self.resolution.clear(); self.resolution.addItem(f"{describe(settings.width,settings.height)} · {settings.width} × {settings.height}",(settings.width,settings.height))
+        smaller=self.smaller(settings)
         self.resolution.addItem(f"Smaller · {smaller[0]} × {smaller[1]}",smaller)
         self.fps.clear(); self.fps.addItems([str(v) for v in sorted({24,25,30,50,60,90,120,144,240,settings.fps},reverse=True)]); self.fps.setCurrentText(str(settings.fps))
         self.resolution.blockSignals(False); self.fps.blockSignals(False); self.refresh_estimate()
 
+    @staticmethod
+    def smaller(settings):return max(64,round(settings.width/3)*2),max(64,round(settings.height/3)*2)
     def output_project(self,source=None):
         source=source or self.window.project
-        project=source.active_snapshot(); size=self.resolution.currentData()
+        project=source.active_snapshot(); size=self.resolution.currentData(); fps=float(self.fps.currentText()); shown=self.window.project
+        if source.active_timeline_id!=shown.active_timeline_id:
+            # The form shows the open timeline. Another one keeps its own shape and frame rate.
+            own=project.settings; size=self.smaller(own) if self.resolution.currentIndex()==1 else None
+            if fps==float(shown.settings.fps):fps=own.fps
         if source.other_timelines or source.timeline_name!='Timeline 1':project.name=source.timeline_name
         if size:
             factor=size[0]/project.settings.width
@@ -1066,7 +1073,7 @@ class DeliveryPage:
                     for attr in ("size","line_spacing","kerning","outline_width","shadow_x","shadow_y","shadow_blur","background_outline_width","glow_radius"):
                         setattr(style,attr,getattr(style,attr)*factor)
             project.settings.width,project.settings.height=size
-        project.settings.fps=float(self.fps.currentText()); return project
+        project.settings.fps=fps; return project
     def browse(self):
         path=QFileDialog.getExistingDirectory(self.window,"Export Location",self.location.text())
         if path:self.location.setText(path)
@@ -1285,15 +1292,6 @@ class DeliveryPage:
         elif state=='Cancelled' and hasattr(self,'taskbar'):self.taskbar.clear()
     def cancel_current(self):
         if getattr(self,'render_cancel',None):self.render_cancel.set(); self.cancel_render.setEnabled(False); self.status.setText('Cancelling render…')
-    def completed(self):
-        index=self.list.currentRow(); return self.jobs[index] if 0<=index<len(self.jobs) and self.jobs[index]["state"]=="Complete" else None
-    def share(self):
-        job=self.completed()
-        if not job:return
-        from .ui import ExportDialog
-        dialog=ExportDialog(job["project"],self.window.settings,self.window); dialog.output=job["output"]; dialog.wireless_share()
-        if dialog.share:dialog.share.stop()
-        dialog.deleteLater()
 
 
 def build_workspace(w):
@@ -1335,7 +1333,11 @@ def build_workspace(w):
     from .safe_zone import SafeZone
     w.safe_zone=SafeZone(w); head.addWidget(w.safe_zone)
     w.preview.transformChanged.connect(w.viewer_transform_changed); w.preview.captionTransformChanged.connect(w.viewer_caption_changed); w.preview.interactionFinished.connect(lambda _:w.model_changed()); w.preview.itemSelected.connect(w.select_item); w.preview.captionSelected.connect(w.select_caption); w.preview.cropRequested.connect(w.frame_source); w.preview.commandRequested.connect(w.viewer_command)
-    controls=QHBoxLayout(); controls.addStretch(); controls.addWidget(tool_button("skip-back",lambda:w.seek(max(0,w.project.playhead-1/w.project.settings.fps)),"Previous frame")); controls.addWidget(tool_button("square",w.stop,"Stop · K")); w.play_button=tool_button("play",w.toggle_play,"Play / Pause · Space"); controls.addWidget(w.play_button); controls.addWidget(tool_button("skip-forward",lambda:w.seek(w.project.playhead+1/w.project.settings.fps),"Next frame")); w.loop_button=tool_button("repeat",lambda checked:setattr(w.transport,"loop",checked),"Loop timeline playback",True); controls.addWidget(w.loop_button); controls.addStretch(); vr.addLayout(controls); w.viewer_split.addWidget(viewer)
+    controls=QHBoxLayout(); controls.addStretch(1); controls.addWidget(tool_button("skip-back",lambda:w.seek(max(0,w.project.playhead-1/w.project.settings.fps)),"Previous frame")); controls.addWidget(tool_button("square",w.stop,"Stop · K")); w.play_button=tool_button("play",w.toggle_play,"Play / Pause · Space"); controls.addWidget(w.play_button); controls.addWidget(tool_button("skip-forward",lambda:w.seek(w.project.playhead+1/w.project.settings.fps),"Next frame")); w.loop_button=tool_button("repeat",lambda checked:setattr(w.transport,"loop",checked),"Loop timeline playback",True); controls.addWidget(w.loop_button)
+    # Equal space on both sides keeps the buttons centred; the shape choice sits at the far right.
+    from .timeline_aspect import AspectCombo
+    w.timeline_aspect=AspectCombo(w); side=QHBoxLayout(); side.setContentsMargins(4,0,8,0); side.addStretch(1); side.addWidget(w.timeline_aspect); controls.addLayout(side,1)
+    vr.addLayout(controls); w.viewer_split.addWidget(viewer)
     tl=QWidget(); w.timeline_panel=tl; tl.setObjectName("timelinePanel"); layout=QVBoxLayout(tl); layout.setContentsMargins(0,0,0,0); layout.setSpacing(0); bar=QHBoxLayout(); w.timeline_bar=bar; bar.setContentsMargins(6,4,14,4)
     w.tool_group=QButtonGroup(w)
     for attr,icon,mode,hint in [("select_tool","mouse-pointer-2","select","Selection · A"),("blade_tool","razor","blade","Cut/Split · B"),("gaps_tool","fold-horizontal","gaps","Delete Gaps · Shift+G · click the highlighted gaps, then right-click or press Delete")]:

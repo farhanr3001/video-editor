@@ -3,8 +3,10 @@ import copy
 from PySide6.QtCore import Qt,QPoint
 from PySide6.QtWidgets import QInputDialog,QMessageBox,QComboBox,QSizePolicy,QApplication
 from .controls import SafeComboBox
+from .icons import lucide_icon
 from .theme_widgets import set_ui_style
-from .project_timelines import IDENTITY_FIELDS,SHARED_FIELDS,inactive_media_ids,validated_name,default_name
+from .timeline_aspect import NewTimelineDialog,RatioDelegate,describe,ratio,shape_icon
+from .project_timelines import summary,IDENTITY_FIELDS,SHARED_FIELDS,inactive_media_ids,validated_name,default_name
 
 
 class TimelineCombo(SafeComboBox):
@@ -17,7 +19,11 @@ class TimelineCombo(SafeComboBox):
         if create:self.setMaximumWidth(260)
         if create:self.setFixedHeight(32)
         set_ui_style(self,'QComboBox {combobox-popup:0;min-height:0px;}')
+        self.setItemDelegate(RatioDelegate(self))
         self.currentIndexChanged.connect(self.changed)
+
+    def sizeHint(self):
+        hint=super().sizeHint();hint.setWidth(hint.width()+28*self.can_create);return hint  # room for the shape icon
 
     def changed(self,*_):
         controller=getattr(self.window,'timeline_sessions',None)
@@ -34,7 +40,7 @@ class TimelineCombo(SafeComboBox):
         above=self.can_create and bool(getattr(getattr(self.window,'timeline_workspace',None),'active',False))
         top=self.mapToGlobal(QPoint())
         height=min(popup.height(),max(24,top.y()-available.top() if above else available.bottom()-below.y()+1))
-        popup.resize(max(self.width(),popup.width()),height)
+        popup.resize(max(self.width(),popup.width(),min(420,self.view().sizeHintForColumn(0)+24)),height)
         popup.move(max(available.left(),min(below.x(),available.right()-popup.width()+1)),top.y()-height if above else below.y())
 
 
@@ -47,13 +53,18 @@ class TimelineSessions:
         self.sync()
 
     def sync(self):
-        w=self.w;inside=bool(getattr(getattr(w,'compounds',None),'stack',[]))
+        w=self.w
+        if hasattr(w,'timeline_aspect'):w.timeline_aspect.sync()
+        inside=bool(getattr(getattr(w,'compounds',None),'stack',[]))
+        sizes={row['id']:(info['width'],info['height']) for row in w.project.timeline_choices() for info in [summary(w.project,row['id'])]}
         for combo in (getattr(w,'timeline_selector',None),getattr(getattr(w,'delivery',None),'timeline_selector',None)):
             if combo is None:continue
             if inside:combo.setEnabled(False);combo.setToolTip('Return from the compound clip to switch project timelines.');continue
             combo.blockSignals(True);combo.clear()
             if combo.can_create:combo.addItem('Create new timeline…','__create__');combo.insertSeparator(combo.count())
-            for row in w.project.timeline_choices():combo.addItem(row['name'],row['id'])
+            for row in w.project.timeline_choices():
+                size=sizes[row['id']];combo.addItem(lucide_icon(shape_icon(*size)),row['name'],row['id'])
+                combo.setItemData(combo.count()-1,ratio(*size),RatioDelegate.ROLE);combo.setItemData(combo.count()-1,f"{describe(*size)}, {size[0]} × {size[1]}",Qt.ToolTipRole)
             if combo.can_create:combo.insertSeparator(combo.count());combo.addItem('Rename timeline…','__rename__')
             combo.setCurrentIndex(combo.findData(w.project.active_timeline_id));combo.blockSignals(False)
             combo.setEnabled((combo.can_create and w.current_page==0) or (not combo.can_create and bool(w.project.other_timelines)))
@@ -68,9 +79,10 @@ class TimelineSessions:
         if identifier!=self.w.project.active_timeline_id:self.switch(identifier)
 
     def prompt_create(self):
-        name,ok=QInputDialog.getText(self.w,'Create new timeline','Name',text=default_name(self.w.project))
-        if ok:
-            try:self.create(name)
+        settings=self.w.project.settings
+        answer=NewTimelineDialog.ask(self.w,default_name(self.w.project),(settings.width,settings.height))
+        if answer:
+            try:self.create(*answer)
             except ValueError as error:QMessageBox.information(self.w,'Timeline',str(error))
 
     def prompt_rename(self):
@@ -111,9 +123,9 @@ class TimelineSessions:
         self._publish_media_delta()
         self.banks[w.project.active_timeline_id]=dict(history=w._history,index=w._history_index,view=self._view())
 
-    def create(self,name=''):
+    def create(self,name='',size=None):
         if self.w.compounds.stack:raise ValueError('Return from the compound clip before creating a timeline.')
-        candidate=copy.deepcopy(self.w.project);identifier=candidate.create_timeline(name)
+        candidate=copy.deepcopy(self.w.project);identifier=candidate.create_timeline(name,size)
         self._activate(candidate);return identifier
 
     def switch(self,identifier):

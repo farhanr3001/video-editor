@@ -43,16 +43,16 @@ def strip_hashtags_for_x(text: str) -> str:
     return re.sub(r'\n{3,}', '\n\n', '\n'.join(lines)).strip()
 
 
-def youtube_text(caption: str) -> tuple[str, str]:
+def youtube_text(caption: str, cut: bool = True) -> tuple[str, str]:
     """The box as a Short's (title, description). Nothing is added that is not in the box.
 
     The title is the headline line with the box's hashtags, each once. The description stays empty unless the
-    user typed more lines of text, which cannot fit in a one-line title."""
+    user typed more lines of text, which cannot fit in a one-line title. cut=False keeps a title over 100 characters."""
     lines = [line.strip() for line in str(caption or '').split('\n')]
     first = next((i for i, line in enumerate(lines) if strip_hashtags_for_x(line)), None)
     tags = hashtags_in(caption)
     if first is None:
-        return ' '.join(tags)[:100] or 'Highlight Clip', ''
+        return ' '.join(tags)[:100 if cut else None] or 'Highlight Clip', ''
     seen: set[str] = set()
 
     def once(match):
@@ -60,7 +60,7 @@ def youtube_text(caption: str) -> tuple[str, str]:
         return match.group() if new else ''
     title = ' '.join(HASHTAG.sub(once, lines[first]).split())
     title = ' '.join([title, *(t for t in tags if t.lower() not in seen)])
-    if len(title) > 100:  # YouTube's limit: shorten the words, then keep the hashtags that fit
+    if cut and len(title) > 100:  # YouTube's limit: shorten the words, then keep the hashtags that fit
         title = ' '.join(strip_hashtags_for_x(lines[first]).split())
         if len(title) > 74 and tags:
             title = title[:71].rstrip() + '...'
@@ -328,7 +328,7 @@ def _x_failure(r, what: str) -> ValueError:
     return ValueError(f'{what} ({r.status_code}): {r.text[:220]}')
 
 
-def publish_x(token, video: Path, text, sleep=time.sleep, keep_tags=False, sent=_quiet) -> dict:
+def publish_x(token, video: Path, text, sleep=time.sleep, keep_tags=False, sent=_quiet, max_length: int = 280) -> dict:
     blob = video.read_bytes(); size = len(blob)
     headers = {'Authorization': f'Bearer {token}'}
     init = http('POST', 'https://api.x.com/2/media/upload/initialize', headers=headers,
@@ -359,7 +359,7 @@ def publish_x(token, video: Path, text, sleep=time.sleep, keep_tags=False, sent=
         st = http('GET', 'https://api.x.com/2/media/upload', headers=headers, params={'command': 'STATUS', 'media_id': media_id}, timeout=30)
         info = (st.json().get('data') or st.json()).get('processing_info') if st.status_code == 200 else None
     tweet = http('POST', 'https://api.x.com/2/tweets', headers=headers,
-                 json_body={'text': ((str(text).strip() if keep_tags else strip_hashtags_for_x(text)) or 'Highlight Clip')[:280], 'media': {'media_ids': [str(media_id)]}}, timeout=60)
+                 json_body={'text': ((str(text).strip() if keep_tags else strip_hashtags_for_x(text)) or 'Highlight Clip')[:max_length], 'media': {'media_ids': [str(media_id)]}}, timeout=60)
     if tweet.status_code >= 400:
         raise _x_failure(tweet, 'X post creation failed')
     tid = (tweet.json().get('data') or {}).get('id', '')
@@ -402,6 +402,7 @@ def publish_to_accounts(video: str, account_ids: list[str], caption: str, *,
     captions: optional {platform: text} from the post window's separate boxes. A platform with its own box
     gets that text exactly as written; the others get the main box (X without its hashtags)."""
     captions = {k: v for k, v in (captions or {}).items() if str(v or '').strip()}
+    from .social_text import limit
     path = Path(video)
     results: dict[str, dict] = {}
     data = store.load()
@@ -434,7 +435,7 @@ def publish_to_accounts(video: str, account_ids: list[str], caption: str, *,
             elif plat == 'facebook':
                 res = publish_facebook(acc.get('page_access_token') or token, acc.get('page_id', ''), path, caption_for, when, sent=sent)
             else:
-                res = publish_x(token, path, caption_for, keep_tags=own, sent=sent)
+                res = publish_x(token, path, caption_for, keep_tags=own, sent=sent, max_length=limit('x', [acc]))
             entry = {'platform': plat, 'status': 'scheduled_cloud' if res.get('scheduled_natively') else 'published',
                      'detail': res.get('detail', 'Published!'), 'post_url': res.get('post_url', ''), 'external_id': res.get('external_id', '')}
             _remember(acc, entry, caption_for, path, when)

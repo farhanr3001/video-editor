@@ -94,14 +94,23 @@ def switch(project,identifier):
     project.ensure_track_model();project.touch();return True
 
 
-def create(project,name=''):
+def blank(project,name='',size=None):
+    """An empty timeline that is not in the project yet: same settings and caption style, optionally another frame size."""
     from .model import Project,uid
     name=validated_name(project,name.strip() or default_name(project))
     number=max(row['number'] for row in choices(project))+1
-    fresh=Project(settings=copy.deepcopy(project.settings),subtitle_style=copy.deepcopy(project.subtitle_style),
+    settings=copy.deepcopy(project.settings)
+    if size:
+        width,height=(int(v) for v in size)
+        if not 64<=width<=8192 or not 64<=height<=8192 or width%2 or height%2:raise ValueError('Use even canvas dimensions from 64 to 8192 pixels.')
+        settings.width,settings.height=width,height
+    fresh=Project(settings=settings,subtitle_style=copy.deepcopy(project.subtitle_style),
                   active_timeline_id=uid(),timeline_name=name,timeline_number=number)
-    project.other_timelines.append(capture(fresh));switch(project,fresh.active_timeline_id)
-    return fresh.active_timeline_id
+    return capture(fresh)
+
+
+def create(project,name='',size=None):
+    row=blank(project,name,size);project.other_timelines.append(row);switch(project,row['id']);return row['id']
 
 
 def active_snapshot(project):

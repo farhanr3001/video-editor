@@ -142,6 +142,9 @@ def _meets(project, item, bands):
 def can_expand(project, item, child, needs_effects=True):
     """`needs_effects=False` asks only for a stand-in while the real picture renders."""
     a, b = child.settings, project.settings
+    from .zoom_layer import is_layer
+    if needs_effects and any(is_layer(i) for i in child.timeline):
+        return False                    # Its own zoom layers move only what is inside: one rendered picture.
     if (a.width, a.height) != (b.width, b.height) or not SLOWEST <= item.speed <= FASTEST:
         return False
     if needs_effects and (not _carried(item) or abs(a.fps - b.fps) > EDGE or (a.blur, a.background_brightness, a.background_contrast) != (b.blur, b.background_brightness, b.background_contrast)):
@@ -190,7 +193,8 @@ def can_expand(project, item, child, needs_effects=True):
 
 
 def _shown(project, item):
-    return item.track in project.video_tracks and not item.muted and project.track_states.get(item.track, {}).get('visible', True)
+    from .zoom_layer import is_layer
+    return item.track in project.video_tracks and not item.muted and not is_layer(item) and project.track_states.get(item.track, {}).get('visible', True)
 
 
 def children(project):

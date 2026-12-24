@@ -1,6 +1,18 @@
 import copy, math
 
 
+def ear_mix(item):
+    """((left, right) heard in the left ear, the same for the right ear).
+
+    Equal ears keep the recording's own stereo. The more they differ, the more each
+    ear carries both sides, so with one ear off the other plays everything.
+    """
+    left,right=(max(0.,min(100.,float(v)))/100 for v in (item.ear_left,item.ear_right))
+    other=abs(left-right)/max(left,right)/2 if max(left,right)>0 else 0.
+    left*=min(1.,1-item.pan); right*=min(1.,1+item.pan)
+    return (left*(1-other),left*other),(right*other,right*(1-other))
+
+
 def audio_filters(item):
     from .voice_effects import filter_chain, NAMES as VOICE_NAMES
     chain="aformat=sample_rates=48000:channel_layouts=stereo,asetpts=PTS-STARTPTS"
@@ -16,8 +28,8 @@ def audio_filters(item):
         while tempo<.5:chain+=",atempo=0.5"; tempo/=.5
         while tempo>2:chain+=",atempo=2"; tempo/=2
         chain+=f",atempo={tempo:.6f}"
-    left=min(1.,1-item.pan); right=min(1.,1+item.pan)
-    chain+=f",pan=stereo|c0={left:.6f}*c0|c1={right:.6f}*c1,volume={item.gain_db:.4f}dB"
+    (ll,lr),(rl,rr)=ear_mix(item)
+    chain+=f",pan=stereo|c0={ll:.6f}*c0+{lr:.6f}*c1|c1={rl:.6f}*c0+{rr:.6f}*c1,volume={item.gain_db:.4f}dB"
     voice_applied=False
     for effect in item.effects:
         if not effect.get("enabled",True):continue

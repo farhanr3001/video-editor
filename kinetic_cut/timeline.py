@@ -11,6 +11,7 @@ from .widgets import TimelineWidget as BaseTimeline, ruler_label
 from .model import uid
 from .icons import lucide_icon
 from .editing import edit_only
+from .zoom_layer import COLOUR as ZOOM_COLOUR, is_layer, label as zoom_label
 from .transitions import Transition, TRANSITION_SET, TRANSITION_ICONS, SUBSECTION_BY_TRANSITION, default_transition_properties
 
 
@@ -58,6 +59,8 @@ class TimelineWidget(BaseTimeline):
         self._timeline_raster_source=None; self._timeline_raster_failed=False
         self._content_damage=QRegion()
         self._audio_levels={}; self._meter_damage=QRegion()
+        # The buttons at the left of every layer are painted, so they keep their own hover, press and tooltip.
+        self.header_hover=self.header_pressed=None
         self.gpu=None
         super().__init__()
         self._vfx_flash_timer = QTimer(self)
@@ -68,6 +71,7 @@ class TimelineWidget(BaseTimeline):
         for bar in (self.subtitle_scroll,self.video_scroll,self.audio_scroll):
             bar.setFixedWidth(10); bar.valueChanged.connect(self.viewport().update); bar.hide()
         self.viewport().setMouseTracking(True)
+        self._header_tip_timer=QTimer(self); self._header_tip_timer.setSingleShot(True); self._header_tip_timer.setInterval(450); self._header_tip_timer.timeout.connect(self._show_header_tip)
         self.viewport().setAttribute(Qt.WA_OpaquePaintEvent)
         self.scrub_timer=QTimer(self); self.scrub_timer.setInterval(16); self.scrub_timer.timeout.connect(self.scroll_scrub); self.scrub_x=0.
         from .selection_scroll import TimelineMarquee
@@ -128,18 +132,23 @@ class TimelineWidget(BaseTimeline):
         for track in changed:
             if not self.project or track not in self.project.audio_tracks:continue
             rect=self.track_rect(track).intersected(self.section_rect(track))
-            if not rect.isEmpty():damage |= QRegion(QRect(109,round(rect.top()+26),67,max(1,round(rect.height()-26))))
+            if not rect.isEmpty():damage |= QRegion(self.meter_rect(track).toAlignedRect().adjusted(-1,-1,1,1)&rect.toAlignedRect())
         self._meter_damage |= damage
         self.viewport().update(damage)
+
+    def meter_rect(self,track):
+        """The level meter takes the room right of the layer's buttons, and never lies over them."""
+        button=self.hide_control(track); left=button.right()+6
+        return QRectF(left,button.center().y()-6,self.LABEL_WIDTH-4-left,12)
 
     def _paint_audio_levels(self,p):
         for track in (self.project.audio_tracks if self.project else []):
             rect=self.track_rect(track).intersected(self.section_rect(track))
-            if rect.isEmpty() or rect.height()<36:continue
-            _,button=self.header_controls(track); top=button.top()+2
-            left,right,clipped=self._audio_levels.get(track,(0.,0.,False))
+            if rect.isEmpty():continue
+            left,right,clipped=self._audio_levels.get(track,(0.,0.,False)); room=self.meter_rect(track)
+            p.save(); p.setClipRect(rect,Qt.IntersectClip)
             for n,level in enumerate((left,right)):
-                bar=QRectF(112,top+n*7,53,5)
+                bar=QRectF(room.x(),room.y()+n*7,room.width()-7,5)
                 p.fillRect(bar,QColor('#171b1c'))
                 fraction=max(0.,min(1.,(20*math.log10(max(level,1e-7))+60)/60))
                 filled=bar.width()*fraction
@@ -147,7 +156,7 @@ class TimelineWidget(BaseTimeline):
                     p.fillRect(QRectF(bar.x(),bar.y(),min(filled,bar.width()*.78),bar.height()),QColor('#4cbd72'))
                     if filled>bar.width()*.78:p.fillRect(QRectF(bar.x()+bar.width()*.78,bar.y(),min(filled-bar.width()*.78,bar.width()*.17),bar.height()),QColor('#e1c052'))
                     if filled>bar.width()*.95:p.fillRect(QRectF(bar.x()+bar.width()*.95,bar.y(),filled-bar.width()*.95,bar.height()),QColor('#e45a51'))
-            p.fillRect(QRectF(168,top,5,12),QColor('#e45a51' if clipped else '#35383d'))
+            p.fillRect(QRectF(room.right()-5,room.y(),5,12),QColor('#e45a51' if clipped else '#35383d')); p.restore()
 
     def update_selection_overlay(self):
         """Move the box without rerasterizing unchanged clips, text and thumbnails.
@@ -756,12 +765,65 @@ class TimelineWidget(BaseTimeline):
     def show_layers(self,tracks=None):
         if self.project and [t for t in (tracks or self.project.hidden_tracks()) if self.project.show_track(t)]:self.itemChanged.emit("")
 
-    def hide_control(self,track):
-        r=self.header_controls(track)[1]; return QRectF(112,r.y(),22,18)
+    def _titled(self,track):
+        """Room for the name above the buttons. A shorter layer keeps its buttons and drops the name."""
+        return self.track_rect(track).height()>=46
 
     def header_controls(self,track):
-        r=self.track_rect(track); y=r.top()+26+(r.height()-26-18)/2
-        return QRectF(52,y,22,18),QRectF(82,y,22,18)
+        return tuple(self._header_button(track,n) for n in range(2))
+
+    def hide_control(self,track):return self._header_button(track,2)
+
+    def _header_button(self,track,n):
+        r=self.track_rect(track); top=26 if self._titled(track) else 0; height=min(20,r.height()-top-4)
+        return QRectF(51+n*25,round(r.top()+top+(r.height()-top-height)/2),22,height)
+
+    def header_button_at(self,pos):
+        """(layer, 'lock' | 'muted' | 'visible' | 'hide') under the pointer, or None."""
+        if not self.project or pos.x()>=self.LABEL_WIDTH:return None
+        track=self.track_at(pos)
+        if not track or not self.section_rect(track).contains(pos):return None
+        for n,name in enumerate(('lock','muted' if track in self.project.audio_tracks else 'visible','hide')):
+            if self._header_button(track,n).adjusted(-1,-1,1,1).contains(pos):return None if name=='hide' and self.read_only else (track,name)
+        return None
+
+    def header_tip(self,button):
+        track,name=button; state=self._state(track); title="Subtitle" if track=="subtitle_1" else self.project.track_names.get(track,track)
+        if name=='lock':return f"Unlock {title}" if state.get('locked') else f"Lock {title} so nothing on it can be changed"
+        if name=='muted':return f"Unmute {title}" if state.get('muted') else f"Mute {title}"
+        if name=='visible':return f"Hide {title} in the picture" if state.get('visible',True) else f"Show {title} in the picture"
+        return f"Hide {title} from the timeline. It still plays and exports"
+
+    def set_header_hover(self,button):
+        if button==self.header_hover:return
+        self.header_hover=button; self._header_tip_timer.stop(); QToolTip.hideText()
+        if button:self._header_tip_timer.start()
+        self.viewport().update(QRect(0,0,self.LABEL_WIDTH,self.viewport().height()))
+
+    def _show_header_tip(self):
+        if not self.header_hover or self.header_pressed or not self.isVisible():return
+        track,name=self.header_hover; r=self._header_button(track,('lock','muted','hide').index('muted' if name=='visible' else name))
+        QToolTip.showText(self.viewport().mapToGlobal(r.bottomLeft().toPoint()+QPoint(0,2)),self.header_tip(self.header_hover),self.viewport())
+
+    def press_header_button(self,button):
+        track,name=button; self.header_pressed=button; self._header_tip_timer.stop(); QToolTip.hideText()
+        if name=='hide':self.header_hover=None; self.hide_layer(track); return
+        key='locked' if name=='lock' else name; state=self._state(track)
+        state[key]=not state.get(key,key=='visible'); self.itemChanged.emit("")
+
+    def _paint_header_button(self,p,track,n,name,on,icon=None,text=''):
+        """`on` is the state that switches something off: locked, muted or not shown."""
+        pal=self._palette(); r=self._header_button(track,n); button=(track,name); hover=button==self.header_hover; pressed=hover and button==self.header_pressed
+        fill=QColor('#b8483f' if on else pal['bg_input']); edge=QColor('#d9695f' if on else pal['border_subtle']); ink='text_selected' if on else 'icon_sub_color'
+        if hover:
+            glow=QColor('#ffffff' if on else pal['accent']); keep=.82 if on else .72; edge=QColor(pal['accent'])
+            fill=QColor(*(round(a*keep+b*(1-keep)) for a,b in zip(fill.getRgb()[:3],glow.getRgb()[:3])))
+            if not on:ink='text_main'
+        if pressed:fill=fill.darker(125)
+        p.setRenderHint(QPainter.Antialiasing,True); p.setPen(QPen(edge,1)); p.setBrush(fill); p.drawRoundedRect(r.adjusted(.5,.5,-.5,-.5),4,4)
+        if text:
+            font=QFont("Segoe UI",9); font.setBold(True); p.setFont(font); p.setPen(QColor(pal[ink])); p.drawText(r,Qt.AlignCenter,text)
+        else:p.drawPixmap(round(r.center().x()-7),round(r.center().y()-7),lucide_icon(icon,'@'+ink,14).pixmap(14,14))
 
     def set_theme(self, palette: dict):
         if getattr(self,'_theme_palette',None)!=palette:
@@ -784,19 +846,16 @@ class TimelineWidget(BaseTimeline):
         p.setPen(QPen(QColor(pal.get("border", "#111215")),1))
         p.drawRect(QRectF(4,r.y(),self.LABEL_WIDTH-5,r.height()))
         p.drawLine(QPointF(47,r.top()),QPointF(47,r.bottom()))
-        if r.height()>=38:p.drawLine(QPointF(4,r.top()+26),QPointF(self.LABEL_WIDTH-1,r.top()+26))
+        titled=self._titled(track)
+        if titled:p.drawLine(QPointF(4,r.top()+26),QPointF(self.LABEL_WIDTH-1,r.top()+26))
         code="ST1" if track=="subtitle_1" else ("A" if audio else "V")+str(self._track_number(track,audio))
         p.setFont(QFont("Segoe UI",9)); p.setPen(QColor(pal.get("timeline_text", "#eff0f2")))
-        p.drawText(QRectF(6,r.top()+2,39,22),Qt.AlignCenter,code)
-        p.drawText(QRectF(54,r.top()+2,self.LABEL_WIDTH-57,22),Qt.AlignVCenter,"Subtitle" if track=="subtitle_1" else (self.incoming_plan or self.project).track_names.get(track,track))
-        if r.height()>=38:
-            lock,toggle=self.header_controls(track); hide=self.hide_control(track)
-            p.drawPixmap(round(hide.x()+4),round(hide.y()+2),lucide_icon("fold-vertical",pal.get("icon_sub_color","#9a9ca6"),14).pixmap(14,14))
-            p.drawPixmap(round(lock.x()+4),round(lock.y()+2),lucide_icon("lock" if state.get("locked") else "lock-open","#f08075" if state.get("locked") else pal.get("icon_sub_color","#9a9ca6"),14).pixmap(14,14))
-            if audio:
-                p.setBrush(QColor("#a94d46" if state.get("muted") else pal.get("bg_input", "#41434a"))); p.setPen(Qt.NoPen); p.drawRoundedRect(toggle,3,3)
-                p.setPen(QColor("#ffffff" if state.get("muted") else pal.get("timeline_text", "#bfc1c8"))); p.drawText(toggle,Qt.AlignCenter,"M")
-            else:p.drawPixmap(round(toggle.x()+4),round(toggle.y()+2),lucide_icon("eye" if state.get("visible",True) else "eye-off",pal.get("icon_sub_color","#9a9ca6"),14).pixmap(14,14))
+        p.drawText(QRectF(6,r.top()+2,39,22 if titled else r.height()-4),Qt.AlignCenter,code)
+        if titled:p.drawText(QRectF(54,r.top()+2,self.LABEL_WIDTH-57,22),Qt.AlignVCenter,"Subtitle" if track=="subtitle_1" else (self.incoming_plan or self.project).track_names.get(track,track))
+        locked=bool(state.get("locked")); self._paint_header_button(p,track,0,'lock',locked,"lock" if locked else "lock-open")
+        if audio:self._paint_header_button(p,track,1,'muted',bool(state.get("muted")),text="M")
+        else:self._paint_header_button(p,track,1,'visible',not state.get("visible",True),"eye" if state.get("visible",True) else "eye-off")
+        self._paint_header_button(p,track,2,'hide',False,"fold-vertical")
         p.restore()
 
     def visible_item_rect(self,item):return self.item_rect(item).intersected(self.section_rect(item.track))
@@ -901,7 +960,7 @@ class TimelineWidget(BaseTimeline):
               self.video_scroll.value(),self.audio_scroll.value(),self.subtitle_scroll.value(),
               self.video_extent if hasattr(self,'video_extent') else 0,self.audio_extent,self.subtitle_extent,
               tuple(sorted(self.section_track_heights.items())),frozenset(self.selected_ids),self.selected_id,
-              self.hover_id,self.read_only,frozenset(self.retime_ids),repr(self.effect_hover))
+              self.hover_id,self.header_hover,self.header_pressed,self.read_only,frozenset(self.retime_ids),repr(self.effect_hover))
         chosen_captions=frozenset(self.shown_captions())
         view+=(chosen_captions,self.selected_caption,self.selected_transition_id,self.tool,
                self.blade_hover_id,self.blade_hover_caption,self.blade_hover_time,repr(self.roll_hover),
@@ -1147,15 +1206,15 @@ class TimelineWidget(BaseTimeline):
     def _paint_navigation_placeholder(self,p,item,r,clip,pal):
         """Immediate editable geometry while detailed thumbnails/peaks render."""
         media=self.project.media_by_id(item.media_id);audio=item.track in self.project.audio_tracks
-        base=QColor('#326951' if audio else '#6d4a8e' if item.role=='graphic' else '#b9b097' if item.role=='title' else '#3c6c90')
+        base=QColor('#326951' if audio else ZOOM_COLOUR if is_layer(item) else '#6d4a8e' if item.role=='graphic' else '#b9b097' if item.role=='title' else '#3c6c90')
         selected=item.id in self.selected_ids and not self.read_only
         p.save();p.setClipRect(clip);p.setBrush(base.lighter(112) if selected else base)
         p.setPen(QPen(QColor('#f05a50' if selected else '#08090b'),2 if selected else 1));p.drawRoundedRect(r.adjusted(.5,.5,-.5,-.5),3,3)
         if r.width()>35:
-            text=item.title_text if item.role=='title' else 'Graphic · '+item.graphic_type if item.role=='graphic' else media.name if media else 'Offline'
+            text=item.title_text if item.role=='title' else zoom_label(item) if is_layer(item) else 'Graphic · '+item.graphic_type if item.role=='graphic' else media.name if media else 'Offline'
             p.setPen(QColor('white'));label=r.adjusted(6,0,-5,0)
             p.drawText(label,Qt.AlignBottom|Qt.TextSingleLine,QFontMetrics(p.font()).elidedText(text,Qt.ElideRight,max(0,_pixel(label.width()))))
-            if audio or selected or item.fade_in or item.fade_out:
+            if not is_layer(item) and (audio or selected or item.fade_in or item.fade_out):
                 p.setBrush(QColor('#f3ead1'));p.setPen(QPen(QColor('#faf0c2'),1))
                 for at in (r.left()+max(5,min(r.width(),item.fade_in*self.pixels_per_second)),r.right()-max(5,min(r.width(),item.fade_out*self.pixels_per_second))):
                     p.drawEllipse(QPointF(at,r.top()+5),4,4)
@@ -1179,7 +1238,7 @@ class TimelineWidget(BaseTimeline):
             badge=QPainter(self._fx_badge); badge.setPen(QColor('#afc6e1'))
             badge.setFont(QFont('Segoe UI',8,QFont.DemiBold)); badge.drawText(QRectF(0,0,22,15),Qt.AlignCenter,'fx'); badge.end()
         for item in self.project.timeline:
-            if not item.effects:continue
+            if not item.effects or is_layer(item):continue
             if item.start+item.duration<self.time_for_x(self.LABEL_WIDTH) or item.start>self.time_for_x(size.width()):continue
             r=self.item_rect(item); clip=self.section_rect(item.track).intersected(QRectF(self.LABEL_WIDTH+1,self.RULER_HEIGHT,size.width()-self.LABEL_WIDTH-1,size.height()-self.RULER_HEIGHT))
             left=math.floor(r.left()*scale+.5)/scale; top=math.floor(r.top()*scale+.5)/scale
@@ -1223,7 +1282,7 @@ class TimelineWidget(BaseTimeline):
         audio=self._section_name(item.track)=="audio"; media=(self.incoming_plan if getattr(item,"_incoming",False) else self.project).media_by_id(item.media_id)
         from .missing_media import unavailable,label,offline_icon
         offline=unavailable(media,item)
-        base=QColor("#326951" if audio else "#6d4a8e" if item.role=="graphic" else "#b9b097" if item.role=="title" else "#3c6c90"); selected=item.id in self.selected_ids and not self.read_only and not ghost
+        base=QColor("#326951" if audio else ZOOM_COLOUR if is_layer(item) else "#6d4a8e" if item.role=="graphic" else "#b9b097" if item.role=="title" else "#3c6c90"); selected=item.id in self.selected_ids and not self.read_only and not ghost
         if offline:base=QColor('#510b0e')
         p.fillRect(r,base.lighter(112) if selected else base)
         p.setPen(QPen(QColor("#08090b"),1)); p.setBrush(Qt.NoBrush); p.drawRoundedRect(r.adjusted(.5,.5,-.5,-.5),3,3)
@@ -1287,7 +1346,7 @@ class TimelineWidget(BaseTimeline):
             elif media and r.width()>140 and (media.id in self.waveform_pending or media.id in self.waveform_failures):
                 p.setPen(QColor('#bdcfc4')); p.drawText(r.adjusted(6,2,-6,-20),Qt.AlignVCenter,'Loading waveform…' if media.id in self.waveform_pending else 'Waveform unavailable')
             text_r=QRectF(r.x()+6,r.bottom()-20,r.width()-12,19)
-        if r.width()>=26 and (audio or item.id==self.hover_id or item.id in self.selected_ids or item.fade_in or item.fade_out):
+        if r.width()>=26 and not is_layer(item) and (audio or item.id==self.hover_id or item.id in self.selected_ids or item.fade_in or item.fade_out):
             p.setPen(QPen(QColor("#faf0c2"),1))
             fi=min(r.width(),item.fade_in*self.pixels_per_second); fo=min(r.width(),item.fade_out*self.pixels_per_second)
             span=r.bottom()-r.top()-3
@@ -1312,7 +1371,7 @@ class TimelineWidget(BaseTimeline):
             from .timeline_style import paint_caption
             paint_caption(p,r.adjusted(0,10,0,0),item.title_text)
         elif text_r.width()>=44:
-            name=(f"Graphic · {item.graphic_type or 'Shape'}" if item.role=="graphic" else getattr(item,"title_text","") if item.role=="title" else (media.name if media else "Offline"))
+            name=(zoom_label(item) if is_layer(item) else f"Graphic · {item.graphic_type or 'Shape'}" if item.role=="graphic" else getattr(item,"title_text","") if item.role=="title" else (media.name if media else "Offline"))
             if offline:name=label(media,item)
             reserve=22 if is_linked and r.width()>=110 else 0
             shown=QFontMetrics(p.font()).elidedText(name,Qt.ElideRight,max(0,_pixel(text_r.width()-reserve)))
@@ -1332,7 +1391,7 @@ class TimelineWidget(BaseTimeline):
             # waveforms, titles, fades and linked-selection decoration.
             p.setBrush(Qt.NoBrush); p.setPen(QPen(QColor("#f05a50"),2)); p.drawRoundedRect(r.adjusted(1,1,-1,-1),3,3)
         self._paint_vfx_overlays(p,item,r,selected)
-        if item.effects and r.width()>70 and not getattr(self,"_overscanning",False):
+        if item.effects and not is_layer(item) and r.width()>70 and not getattr(self,"_overscanning",False):
             badge=QRectF(max(r.left()+5,self.LABEL_WIDTH+5),r.top()+12,22,15)
             p.fillRect(badge,QColor("#202833")); p.setPen(QColor("#afc6e1")); p.setFont(QFont("Segoe UI",8,QFont.DemiBold)); p.drawText(badge,Qt.AlignCenter,"fx"); p.setFont(QFont("Segoe UI",9))
         if self.effect_hover and self.effect_hover[1]==item.id:
@@ -1364,6 +1423,9 @@ class TimelineWidget(BaseTimeline):
             else:
                 start_off = max(0.0, min(clip_dur - 0.05, float(eff.get("start_time", 0.0))))
 
+            from .zoom_timing import is_zoom, phases
+            zoom = phases(eff, clip_dur) if is_zoom(eff) else None
+            if zoom: start_off, dur = zoom.start, zoom.total
             t_start = item.start + start_off
             t_end = min(item.start + clip_dur, t_start + dur)
             x1 = max(r.left(), min(r.right(), self.x_for_time(t_start)))
@@ -1375,24 +1437,14 @@ class TimelineWidget(BaseTimeline):
             bar_y = r.top() + 1.0
             bar_h = 4.0
 
-            from .visual_fx import ZOOM_IN_EFFECTS, SUBSECTION_BY_EFFECT
-            name = eff.get("name", "")
-            sub = eff.get("subsection", SUBSECTION_BY_EFFECT.get(name, "Zooms"))
-            has_return = bool(eff.get("zoom_return", False)) and sub == "Zooms" and name in ZOOM_IN_EFFECTS
-
             # Luminous flash glow if recently adjusted in inspector
             if is_flashing:
                 p.setPen(QPen(QColor(80, 223, 116, 180), 2.5))
                 p.setBrush(Qt.NoBrush)
                 p.drawRoundedRect(QRectF(x1 - 1, bar_y - 1, w_bar + 2, bar_h + 2), 2, 2)
 
-            if has_return and w_bar > 12:
-                hold_s = max(0.0, float(eff.get("zoom_hold_duration", 0.15)))
-                hold_s = min(hold_s, max(0.0, dur - 0.02))
-                r_avail = max(0.02, dur - hold_s)
-                att_req = eff.get("zoom_attack_duration")
-                att_s = max(0.01, min(r_avail - 0.01, float(att_req))) if att_req is not None else r_avail / 2.0
-
+            if zoom and zoom.hold > 0 and w_bar > 12:
+                att_s, hold_s = zoom.zoom_in, zoom.hold
                 xp1 = max(r.left(), min(r.right(), self.x_for_time(t_start + att_s)))
                 xp2 = max(r.left(), min(r.right(), self.x_for_time(t_start + att_s + hold_s)))
 
@@ -1407,7 +1459,7 @@ class TimelineWidget(BaseTimeline):
 
                 # Phase 3: Ease Out (Blue)
                 p.setBrush(QColor("#3d8cff"))
-                p.drawRoundedRect(QRectF(xp2, bar_y, max(1.0, x2 - xp2), bar_h), 1.5, 1.5)
+                if zoom.zoom_out > 0: p.drawRoundedRect(QRectF(xp2, bar_y, max(1.0, x2 - xp2), bar_h), 1.5, 1.5)
 
                 # Circular pips at ends
                 p.setPen(QPen(QColor("#ffffff"), 1.0))
@@ -1575,12 +1627,8 @@ class TimelineWidget(BaseTimeline):
             track=self.track_at(pos)
             if track:
                 self.selected_track=track
-                lock,toggle=self.header_controls(track)
-                if self.track_rect(track).height()>=38 and self.hide_control(track).contains(pos) and not self.read_only:self.hide_layer(track); return
-                if self.track_rect(track).height()>=38 and lock.contains(pos):self._state(track)["locked"]=not self._state(track).get("locked",False); self.itemChanged.emit("")
-                elif self.track_rect(track).height()>=38 and toggle.contains(pos):
-                    key="muted" if track in self.project.audio_tracks else "visible"
-                    self._state(track)[key]=not self._state(track).get(key,key=="visible"); self.itemChanged.emit("")
+                button=self.header_button_at(pos)
+                if button:self.header_hover=button; self.press_header_button(button)
             return
         if self.tool=='gaps':return  # This tool never moves or trims clips.
         from .timeline_gestures import roll_pair,roll_snapshots
@@ -1662,17 +1710,17 @@ class TimelineWidget(BaseTimeline):
         self.alt_drag=bool(event.modifiers()&Qt.AltModifier)
         self._move_snap=None
         fi=r.left()+max(5,hit.fade_in*self.pixels_per_second); fo=r.right()-max(5,hit.fade_out*self.pixels_per_second)
-        edge=self._trim_edge(r,pos.x())
+        edge=self._trim_edge(r,pos.x()); corner=0 if is_layer(hit) else 12      # Fade handles sit in the corners of other clips.
         if hit.id in self.retime_ids and edge:
             self.drag_mode="retime_"+edge
             self.viewport().setCursor(self._trim_cursor("left" if self.drag_mode=="retime_left" else "right"))
-        elif hit.id not in self.retime_ids and r.width()>=24 and pos.y()-r.top()<12 and min(abs(pos.x()-fi),abs(pos.x()-fo))<7:
+        elif not is_layer(hit) and hit.id not in self.retime_ids and r.width()>=24 and pos.y()-r.top()<12 and min(abs(pos.x()-fi),abs(pos.x()-fo))<7:
             self.drag_mode="fade_in" if abs(pos.x()-fi)<abs(pos.x()-fo) else "fade_out"
             endpoint=r.left()+hit.fade_in*self.pixels_per_second if self.drag_mode=='fade_in' else r.right()-hit.fade_out*self.pixels_per_second
             self._fade_drag_offset=pos.x()-endpoint; self.viewport().setCursor(Qt.SizeHorCursor)
-        elif edge=='left' and 12<=pos.y()-r.top()<=r.height()-12:
+        elif edge=='left' and corner<=pos.y()-r.top()<=r.height()-corner:
             self.drag_mode="trim_left"; self.viewport().setCursor(self._trim_cursor("left"))
-        elif edge=='right' and 12<=pos.y()-r.top()<=r.height()-12:
+        elif edge=='right' and corner<=pos.y()-r.top()<=r.height()-corner:
             self.drag_mode="trim_right"; self.viewport().setCursor(self._trim_cursor("right"))
         else:self.drag_mode="move"; self.viewport().setCursor(Qt.ArrowCursor)
         if self.drag_mode=='move' and self.selected_caption_ids:
@@ -1693,6 +1741,10 @@ class TimelineWidget(BaseTimeline):
             if self.drag_mode=="playhead" and event.buttons()&Qt.LeftButton:self.scrub_at(event.position().x())
             self.viewport().setCursor(Qt.ArrowCursor); return
         if not self.drag_mode:
+            self.set_header_hover(self.header_button_at(event.position()))
+            if self.header_hover:
+                if self.hover_id or self.roll_hover:self.hover_id=""; self.roll_hover=None; self.viewport().update()
+                self.viewport().setCursor(Qt.PointingHandCursor); return
             from .timeline_gestures import roll_pair
             new_roll=roll_pair(self,event.position())
             if new_roll!=self.roll_hover:
@@ -1736,7 +1788,7 @@ class TimelineWidget(BaseTimeline):
             if target:
                 r=self.caption_rect(cap) if cap else self.item_rect(hit)
                 x=event.position().x()
-                if hit and not 12<=event.position().y()-r.top()<=r.height()-12:
+                if hit and not is_layer(hit) and not 12<=event.position().y()-r.top()<=r.height()-12:
                     self.viewport().setCursor(Qt.ArrowCursor); return
                 edge=self._trim_edge(r,x)
                 if edge:self.viewport().setCursor(self._trim_cursor(edge)); return
@@ -1831,10 +1883,12 @@ class TimelineWidget(BaseTimeline):
             audio=original.track in self.project.audio_tracks; tracks=self.project.audio_tracks if audio else self.project.video_tracks
             section=self._sections()['audio' if audio else 'video']; target_pos=QPointF(pos.x(),max(section.top()+1,min(section.bottom()-1,pos.y())))
             target=self.track_at(target_pos)
-            if not audio and self.video_scroll.value()==self.video_scroll.maximum():
+            if not audio:
+              if self.video_scroll.value()==self.video_scroll.maximum():
                 highest=self.track_rect((self.display_tracks("video") or self.project.video_tracks)[-1])
                 above=(section.contains(pos) and pos.y()<highest.top()+10) or (not self.has_subtitles() and pos.y()<section.top())
                 if above:target='__new_video'
+            elif self.below_audio(pos):target='__new_audio'
             if target.startswith("__new_"):target=target[2:]
             if target not in tracks:
                 if target in {"new_video","new_audio","new_audio_top"}:pass
@@ -1892,6 +1946,8 @@ class TimelineWidget(BaseTimeline):
         self._range(); self.viewport().update()
 
     def mouseReleaseEvent(self,event):
+        if self.header_pressed:
+            self.header_pressed=None; self.viewport().update(QRect(0,0,self.LABEL_WIDTH,self.viewport().height()))
         if self.drag_mode=='pan':
             if event.button()==Qt.MiddleButton:self.drag_mode=''; self.pan_section=''; self.viewport().unsetCursor()
             event.accept(); return
@@ -2050,7 +2106,7 @@ class TimelineWidget(BaseTimeline):
         else:self.horizontalScrollBar().setValue(self.horizontalScrollBar().value()-event.angleDelta().x()); event.accept()
 
     def leaveEvent(self,event):
-        self._blade_snap=None; self.gap_tool.hovered=None
+        self._blade_snap=None; self.gap_tool.hovered=None; self.set_header_hover(None)
         if not self.drag_mode:self.hover_id=""; self.blade_hover_id=""; self.blade_hover_caption=""; self.blade_hover_time=None; self.snap_guide=None; self.viewport().update()
         super().leaveEvent(event)
 
@@ -2076,6 +2132,12 @@ class TimelineWidget(BaseTimeline):
         self.incoming_preview=[]; self.incoming_plan=None; self.incoming_drop=None
         if hasattr(self,"subtitle_scroll"):self._range(); self.viewport().update()
 
+    NEW_LANE_EDGE=12                   # The lower edge of the lowest audio lane also means a new one: the lanes may fill the panel.
+    def below_audio(self,pos):
+        """The pointer asks for a new audio lane under the lowest one."""
+        section=self._sections()['audio']; lowest=self.track_rect((self.display_tracks('audio') or self.project.audio_tracks)[-1])
+        return self.audio_scroll.value()>=self.audio_scroll.maximum() and pos.y()>min(lowest.bottom(),section.bottom())-self.NEW_LANE_EDGE
+
     def preview_incoming(self,event):
         from .media_insert import plan
         from .model import TimelineItem
@@ -2092,10 +2154,14 @@ class TimelineWidget(BaseTimeline):
             resolver=getattr(self,"media_resolver",self.project.media_by_id)
             assets=self.file_drop_controller.assets(ids) if external and hasattr(self,"file_drop_controller") else [resolver(id) for id in ids]
             if not all(assets):raise ValueError()
-            target=self.track_at(event.position()); asset=assets[0]
+            asset=assets[0]; section=self._sections()['audio']
+            if (asset.kind=='audio' or asset.has_audio) and event.position().y()>section.bottom()-self.NEW_LANE_EDGE and self.audio_scroll.value()<self.audio_scroll.maximum():
+                self.audio_scroll.setValue(self.audio_scroll.value()+12)       # Held at the bottom: the lanes further down come into view.
+            target=self.track_at(event.position())
             audio=asset.kind=="audio" or (asset.kind=="video" and asset.has_audio and (target in self.display_tracks("audio")))
             kind="audio" if audio else "video"; lanes=getattr(self.project,kind+"_tracks")
-            if target in self.display_tracks(kind) and target not in lanes:target="__new_"+kind
+            if (audio or asset.kind=='video' and asset.has_audio) and self.below_audio(event.position()):target='__new_audio'
+            elif target in self.display_tracks(kind) and target not in lanes:target="__new_"+kind
             elif target not in lanes:
                 outside=(event.position().y()>self.track_rect(lanes[-1]).bottom()) if audio else (event.position().y()<self.track_rect(lanes[-1]).top())
                 target="__new_"+kind if outside else lanes[0] if audio else lanes[-1]
@@ -2106,19 +2172,26 @@ class TimelineWidget(BaseTimeline):
         ghosts.extend(TimelineItem(c.id,"","subtitle_1",c.start,c.end-c.start,role="title",title_text=c.text) for c in stage.captions if c.id in captions)
         for ghost in ghosts:ghost._drag_ghost=True; ghost._incoming=True
         self.incoming_plan=stage; self.incoming_preview=ghosts; self.incoming_drop=(ids,target,moment)
-        self._range(); self.viewport().update(); event.acceptProposedAction()
+        self._range()
+        if target=='__new_audio':self.audio_scroll.setValue(self.audio_scroll.maximum())
+        self.viewport().update(); event.acceptProposedAction()
 
     def effect_target(self,name,pos):
         from .effects import TITLES, GRAPHICS, compatible
         if not self.project or self.read_only or pos.x()<self.LABEL_WIDTH:return None
         track=self.track_at(pos)
-        if name in TITLES or name in GRAPHICS:
+        from .visual_fx import VISUAL_FX_SUBSECTIONS as FX
+        if name in TITLES or name in GRAPHICS or name in FX['Zooms']:
             top=(self.display_tracks("video") or self.project.video_tracks)[-1]
             if track=='__new_video' or (self.section_rect(top).contains(pos) and pos.y()<self.track_rect(top).top()):
                 return (name,'','__new_video',self.time_for_x(pos.x()))
         if self.project.track_states.get(track,{}).get("locked",False):return None
         if (name in TITLES or name in GRAPHICS) and track in self.project.video_tracks:return (name,"",track,self.time_for_x(pos.x()))
         hit,_=self._fast_hit_at(pos)
+        from .visual_fx import VISUAL_FX_SUBSECTIONS
+        if name in VISUAL_FX_SUBSECTIONS['Zooms']:
+            if hit is None and track in self.project.video_tracks:return (name,"",track,self.time_for_x(pos.x()))
+            if is_layer(hit):return (name,hit.id,"",0)      # Another kind of zoom for this layer.
         return (name,hit.id,"",0) if compatible(name,hit,self.project) else None
 
     def dragMoveEvent(self,event):

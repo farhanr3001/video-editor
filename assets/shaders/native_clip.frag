@@ -25,7 +25,7 @@ void main(){
   if(fi>0.&&pixel.x<=fi)curve=3.+ramp(pixel.x/fi)*(sizes.y-3.);
   if(fo>0.&&pixel.x>=sizes.x-fo)curve=3.+ramp((sizes.x-pixel.x)/fo)*(sizes.y-3.);
   if(curve>=0.){if(pixel.y<curve)color.rgb*=.51;if(abs(pixel.y-curve)<.7)color=vec4(.98,.941,.761,1.);}
-  if(sizes.x>=34.)for(int n=0;n<2;n++){
+  if(sizes.x>=34.&&!flag(2048.))for(int n=0;n<2;n++){
    float x=n==0?max(5.,fi):sizes.x-max(5.,fo);
    vec2 q=vec2(abs(pixel.x-x),pixel.y-2.);
    float d=q.y<=6.?max(q.x-4.,max(-q.y,q.y-6.)):length(vec2(q.x,q.y-6.))-4.;

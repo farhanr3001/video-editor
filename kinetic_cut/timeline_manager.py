@@ -23,6 +23,7 @@ from PySide6.QtWidgets import (QApplication, QDialog, QFrame, QGridLayout, QHBox
 
 from . import project_timelines
 from .config import CACHE_DIR
+from .timeline_aspect import describe, ratio
 from .social_ui import _check_dot, clear, frame, icon, label, push, restyle, rule, scroller, themed
 
 MIME = 'application/x-kinetic-cut-timeline'
@@ -266,7 +267,7 @@ class TimelineTile(QFrame):
         self.name_row.addWidget(self.name, 1 if view == 'gallery' else 0); self.name_row.addWidget(self.edit_button)
         if view != 'gallery':
             self.name_row.addStretch(1)
-        size = f"{row['width']}×{row['height']}"
+        size = self.size_text(row)
         clips = f"{row['clips']} clip{'s' if row['clips'] != 1 else ''}"
         self.meta = label(f'{clips} · {size}', muted=True, size=10)
         if view == 'gallery':
@@ -292,6 +293,10 @@ class TimelineTile(QFrame):
         self.check = QLabel(self); self.check.setFixedSize(20, 20); self.check.setAttribute(Qt.WA_TransparentForMouseEvents)
         self.check.setVisible(manager.selecting); self.update_state()
 
+    def size_text(self, row):
+        shape = describe(row['width'], row['height']) if self.view == 'list' else ratio(row['width'], row['height'])
+        return f"{shape} · {row['width']}×{row['height']}" if self.view == 'list' else shape
+
     def set_row(self, row):
         """Same timeline, new name or place: change the text only, never rebuild (keeps the scroll position)."""
         previous, self.row = self.row, row
@@ -302,7 +307,7 @@ class TimelineTile(QFrame):
         self.thumb.update()
         if self.editor is None:
             self.name.setText(row['name'])
-        clips = f"{row['clips']} clip{'s' if row['clips'] != 1 else ''}"; size = f"{row['width']}×{row['height']}"
+        clips = f"{row['clips']} clip{'s' if row['clips'] != 1 else ''}"; size = self.size_text(row)
         self.meta.setText(f'{clips} · {size}')
         if self.view != 'gallery':
             self.number.setText(str(row['number']))
@@ -552,7 +557,7 @@ class TimelineManagerDialog(QDialog):
             self.grid.setColumnStretch(column, 0)
         for r in range(self.grid.rowCount()):
             self.grid.setRowStretch(r, 0)
-        portrait = self.portrait()
+        portrait = self._built_portrait = self.portrait()
         if self.view == 'gallery':
             size = QSize(126, 224) if portrait else QSize(232, 130)
             columns = self.fit_columns()
@@ -582,7 +587,8 @@ class TimelineManagerDialog(QDialog):
         by_id = {tile.row['id']: tile for tile in self.tiles}
         same = (set(by_id) == {row['id'] for row in rows} and len(self.tiles) == len(rows)
                 and all(by_id[row['id']].row['active'] == row['active'] for row in rows)
-                and all(tile.view == self.view for tile in self.tiles) and getattr(self, '_built_selecting', None) == self.selecting)
+                and all(tile.view == self.view for tile in self.tiles) and getattr(self, '_built_selecting', None) == self.selecting
+                and self._built_portrait == self.portrait())
         if not same:
             return False
         order = [by_id[row['id']] for row in rows]

@@ -242,7 +242,7 @@ def new_account(platform, external, username, display_name, avatar_url, meta, cr
            'display_name': display_name or username or LABELS[platform], 'avatar_url': avatar_url, 'connected': True,
            'created_at': created or now_iso(), 'updated_at': now_iso()}
     for key in ('access_token', 'refresh_token', 'expires_at', 'channel_id', 'open_id', 'ig_user_id', 'page_id',
-                'page_access_token', 'x_user_id'):
+                'page_access_token', 'x_user_id', 'x_plan', 'x_plan_at'):
         if meta.get(key):
             acc[key] = str(meta[key])
     return acc

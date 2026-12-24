@@ -156,6 +156,8 @@ def export(project: Project, output: str, preset: ExportPreset,
     Path(output).parent.mkdir(parents=True, exist_ok=True)
     from .compounds import prepare as prepare_compounds
     project=prepare_compounds(project,ffmpeg,progress,cancel)
+    from .zoom_layer import scene as under_zoom_layers
+    project=under_zoom_layers(project)
     from .tracking_effect import prepared as tracking_prepared
     with tracking_prepared(project):
         return _export_prepared(project,output,preset,burn_captions,hardware,ffmpeg,progress,cancel,export_audio,lossless,matte,keep_both)
@@ -200,6 +202,8 @@ def _export_prepared(project,output,preset,burn_captions,hardware,ffmpeg,progres
                         (logs/(str(time.time_ns())+'-gpu-fallback.json')).write_text(json.dumps(dict(error=str(error),encoder=hardware,composition='CPU compatibility fallback'),indent=2),encoding='utf-8')
                         if progress:progress(0,'Native GPU path unavailable; using compatibility rendering with '+hardware+' encoding…')
         if matte:raise RuntimeError('See-through compounds need the NVIDIA graphics renderer, which is unavailable.')
+        from .face_swap import active as face_swaps
+        if any(face_swaps(i) and not i.muted for i in project.timeline):raise RuntimeError('Face Swap needs the NVIDIA graphics renderer, which could not be used for this export. Switch Face Swap off to export without it.')
         prepared=prepare_export(project,ffmpeg,progress,cancel)
         from .native_animation import prepared as prepare_native
         with prepare_native(project,progress,cancel) as project:

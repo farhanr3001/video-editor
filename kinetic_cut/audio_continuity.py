@@ -14,6 +14,7 @@ def compatible(left, right):
             and abs(left.in_point + left.source_duration - right.in_point) < 1e-7
             and left.speed == right.speed and left.role == right.role
             and left.gain_db == right.gain_db and left.pan == right.pan
+            and left.ear_left == right.ear_left and left.ear_right == right.ear_right
             and left.pitch_semitones == right.pitch_semitones
             and left.pitch_cents == right.pitch_cents
             and left.effects == right.effects

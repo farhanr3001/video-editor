@@ -20,7 +20,6 @@ from .controls import SafeDoubleSpinBox, SafeComboBox
 from .visual_fx import (
     evaluate_visual_fx,
     default_visual_fx,
-    ZOOM_IN_EFFECTS,
     SUBSECTION_BY_EFFECT,
 )
 
@@ -101,7 +100,7 @@ class VFXDialogPropertiesPanel(QWidget):
         timing_vbox.setContentsMargins(8, 8, 8, 8)
         timing_vbox.setSpacing(6)
 
-        t_header = QLabel("Timing & Easing")
+        t_header = QLabel("Timing && Easing")
         t_header.setFont(QFont("Segoe UI", 9, QFont.Bold))
         set_ui_style(t_header, 'color: @info;')
         timing_vbox.addWidget(t_header)
@@ -130,79 +129,8 @@ class VFXDialogPropertiesPanel(QWidget):
         self.easing_combo.currentTextChanged.connect(lambda v: self._emit_edit("easing", v))
         timing_form.addRow("Curve", self.easing_combo)
 
-        self.zoom_return_check = QCheckBox("Return to Normal (Ease Out)")
-        self.zoom_return_check.setToolTip("Return to 1.0x neutral scale by easing out after zoom peak")
-        self.zoom_return_check.toggled.connect(lambda v: self._emit_edit("zoom_return", v))
-        timing_form.addRow("", self.zoom_return_check)
-
-        self.zoom_hold_row = CompactValueRow(0.0, 5.0, 0.15, 0.05)
-        self.zoom_hold_row.edited.connect(lambda v: self._emit_edit("zoom_hold_duration", v))
-        timing_form.addRow("Hold (s)", self.zoom_hold_row)
-
-        self.zoom_attack_row = CompactValueRow(0.01, 5.0, 0.25, 0.05)
-        self.zoom_attack_row.edited.connect(lambda v: self._emit_edit("zoom_attack_duration", v))
-        timing_form.addRow("Attack (s)", self.zoom_attack_row)
-
         timing_vbox.addLayout(timing_form)
         root.addWidget(timing_box)
-
-        # 2. Zoom Settings Section
-        self.zoom_box = QFrame()
-        self.zoom_box.setObjectName("dialogPropSection")
-        set_ui_style(self.zoom_box, timing_box._theme_style_template)
-        zoom_vbox = QVBoxLayout(self.zoom_box)
-        zoom_vbox.setContentsMargins(8, 8, 8, 8)
-        zoom_vbox.setSpacing(6)
-
-        z_header = QLabel("Zoom Parameters")
-        z_header.setFont(QFont("Segoe UI", 9, QFont.Bold))
-        set_ui_style(z_header, 'color: @success;')
-        zoom_vbox.addWidget(z_header)
-
-        zoom_form = QFormLayout()
-        zoom_form.setContentsMargins(0, 4, 0, 0)
-        zoom_form.setHorizontalSpacing(8)
-        zoom_form.setVerticalSpacing(6)
-        zoom_form.setLabelAlignment(Qt.AlignRight | Qt.AlignVCenter)
-
-        self.zoom_start = CompactValueRow(0.1, 5.0, 1.0, 0.05)
-        self.zoom_start.edited.connect(lambda v: self._emit_edit("zoom_start", v))
-        zoom_form.addRow("Start Scale", self.zoom_start)
-
-        self.zoom_target = CompactValueRow(0.1, 5.0, 1.35, 0.05)
-        self.zoom_target.edited.connect(lambda v: self._emit_edit("zoom_target", v))
-        zoom_form.addRow("Target Scale", self.zoom_target)
-
-        self.center_x = CompactValueRow(0.0, 1.0, 0.5, 0.01)
-        self.center_x.edited.connect(lambda v: self._emit_edit("center_x", v))
-        zoom_form.addRow("Focal X", self.center_x)
-
-        self.center_y = CompactValueRow(0.0, 1.0, 0.5, 0.01)
-        self.center_y.edited.connect(lambda v: self._emit_edit("center_y", v))
-        zoom_form.addRow("Focal Y", self.center_y)
-
-        # Focal preset chips
-        chips = QWidget()
-        chip_layout = QHBoxLayout(chips)
-        chip_layout.setContentsMargins(0, 0, 0, 0)
-        chip_layout.setSpacing(4)
-        for label, (fx, fy) in [("Center", (0.5, 0.5)), ("Face", (0.5, 0.35)), ("Left", (0.3, 0.5)), ("Right", (0.7, 0.5))]:
-            btn = QPushButton(label)
-            btn.setFixedHeight(22)
-            btn.clicked.connect(lambda _, px=fx, py=fy: self._set_focal(px, py))
-            chip_layout.addWidget(btn)
-        zoom_form.addRow("Presets", chips)
-
-        self.bounce_amp = CompactValueRow(0.0, 1.0, 0.25, 0.02)
-        self.bounce_amp.edited.connect(lambda v: self._emit_edit("bounce_amplitude", v))
-        zoom_form.addRow("Bounce", self.bounce_amp)
-
-        self.shake_int = CompactValueRow(0.0, 80.0, 15.0, 1.0)
-        self.shake_int.edited.connect(lambda v: self._emit_edit("shake_intensity", v))
-        zoom_form.addRow("Arrival Shake", self.shake_int)
-
-        zoom_vbox.addLayout(zoom_form)
-        root.addWidget(self.zoom_box)
 
         # 3. Camera Movement Section
         self.cam_box = QFrame()
@@ -316,12 +244,6 @@ class VFXDialogPropertiesPanel(QWidget):
 
         self.sync_from_effect()
 
-    def _set_focal(self, fx: float, fy: float):
-        self.center_x.set_value(fx)
-        self.center_y.set_value(fy)
-        self._emit_edit("center_x", fx)
-        self._emit_edit("center_y", fy)
-
     def _on_timing_mode_changed(self, text: str):
         if self.updating:
             return
@@ -339,25 +261,13 @@ class VFXDialogPropertiesPanel(QWidget):
         sub = effect.get("subsection", SUBSECTION_BY_EFFECT.get(name, "Zooms"))
 
         # Visible section groups
-        self.zoom_box.setVisible(sub == "Zooms")
         self.cam_box.setVisible(sub == "Camera Movement")
         self.shake_box.setVisible(sub == "Shake / Impact Effects" or "Shake" in name)
-
-        # Return to Normal is strictly for zoom-in effects
-        is_zoom_in = (sub == "Zooms" and name in ZOOM_IN_EFFECTS)
-        has_ret = is_zoom_in and bool(effect.get("zoom_return", False))
-        self.zoom_return_check.setVisible(is_zoom_in)
-        self.zoom_hold_row.setVisible(has_ret)
-        self.zoom_attack_row.setVisible(has_ret)
 
         # Clamp max duration to media length
         clip_dur = self.dialog.item.duration
         self.start_offset.set_maximum(clip_dur)
         self.duration_row.set_maximum(clip_dur)
-
-        dur_val = float(effect.get("duration", 1.0))
-        self.zoom_hold_row.set_maximum(dur_val)
-        self.zoom_attack_row.set_maximum(dur_val)
 
         mode_map = {"clip_start": "At Clip Start", "clip_end": "At Clip End", "playhead": "Custom / Playhead", "entire_clip": "Entire Clip"}
         self.timing_mode.setCurrentText(mode_map.get(effect.get("timing_mode", "clip_start"), "At Clip Start"))
@@ -365,22 +275,7 @@ class VFXDialogPropertiesPanel(QWidget):
         self.duration_row.set_value(float(effect.get("duration", 1.0)))
         self.easing_combo.setCurrentText(effect.get("easing", "Smooth"))
 
-        if is_zoom_in:
-            self.zoom_return_check.setChecked(bool(effect.get("zoom_return", False)))
-            hold_v = float(effect.get("zoom_hold_duration", 0.15))
-            self.zoom_hold_row.set_value(hold_v)
-            def_att = round(max(0.01, (dur_val - hold_v) / 2.0), 3)
-            self.zoom_attack_row.set_value(float(effect.get("zoom_attack_duration", def_att)))
-
-        if sub == "Zooms":
-            self.zoom_start.set_value(float(effect.get("zoom_start", 1.0)))
-            self.zoom_target.set_value(float(effect.get("zoom_target", 1.35)))
-            self.center_x.set_value(float(effect.get("center_x", 0.5)))
-            self.center_y.set_value(float(effect.get("center_y", 0.5)))
-            self.bounce_amp.set_value(float(effect.get("bounce_amplitude", 0.25)))
-            self.shake_int.set_value(float(effect.get("shake_intensity", 15.0)))
-
-        elif sub == "Camera Movement":
+        if sub == "Camera Movement":
             self.pan_x_start.set_value(float(effect.get("pan_x_start", 0.0)))
             self.pan_x_end.set_value(float(effect.get("pan_x_end", 0.15)))
             self.pan_y_start.set_value(float(effect.get("pan_y_start", 0.0)))
@@ -402,7 +297,7 @@ class VFXDialogPropertiesPanel(QWidget):
 
 
 class VFXRangeTimelineWidget(QWidget):
-    """Single-clip timeline ruler and track with draggable handles, range body, and visual clamping for ease-out."""
+    """Single-clip timeline ruler and track with draggable handles, range body."""
     rangeChanged = Signal(float, float)  # start_time, duration
     seekRequested = Signal(float)        # local_time
 
@@ -433,13 +328,6 @@ class VFXRangeTimelineWidget(QWidget):
     def end_time(self) -> float:
         return min(self.clip_duration, self.start_time + self.duration)
 
-    @property
-    def has_return_clamping(self) -> bool:
-        effect = self.dialog.effect
-        name = effect.get("name", "")
-        sub = effect.get("subsection", SUBSECTION_BY_EFFECT.get(name, "Zooms"))
-        return bool(effect.get("zoom_return", False)) and sub == "Zooms" and name in ZOOM_IN_EFFECTS
-
     def x_margin(self) -> float:
         return 96.0
 
@@ -454,22 +342,6 @@ class VFXRangeTimelineWidget(QWidget):
         ratio = (x - m) / w
         return max(0.0, min(self.clip_duration, ratio * self.clip_duration))
 
-    @property
-    def attack_time(self) -> float:
-        dur = self.duration
-        hold_s = self.hold_time
-        r_avail = max(0.02, dur - hold_s)
-        val = self.dialog.effect.get("zoom_attack_duration")
-        if val is not None:
-            return max(0.01, min(r_avail - 0.01, float(val)))
-        return r_avail / 2.0
-
-    @property
-    def hold_time(self) -> float:
-        dur = self.duration
-        val = max(0.0, float(self.dialog.effect.get("zoom_hold_duration", 0.15)))
-        return min(val, max(0.0, dur - 0.02))
-
     def in_handle_rect(self) -> QRectF:
         x = self.time_to_x(self.start_time)
         return QRectF(x - 5.0, 22.0, 10.0, 13.0)
@@ -482,13 +354,6 @@ class VFXRangeTimelineWidget(QWidget):
         x1 = self.time_to_x(self.start_time)
         x2 = self.time_to_x(self.end_time)
         return QRectF(x1, 26.0, max(0.0, x2 - x1), 7.0)
-
-    def hold_pill_rect(self) -> QRectF:
-        if not self.has_return_clamping:
-            return QRectF()
-        x1 = self.time_to_x(self.start_time + self.attack_time)
-        x2 = self.time_to_x(self.start_time + self.attack_time + self.hold_time)
-        return QRectF(x1, 21.0, max(12.0, x2 - x1), 14.0)
 
     def paintEvent(self, event):
         p = QPainter(self)
@@ -556,42 +421,10 @@ class VFXRangeTimelineWidget(QWidget):
         x_out = self.time_to_x(self.end_time)
         range_w = max(0.0, x_out - x_in)
 
-        # Visual Clamping calculation for Return to Normal
-        is_return = self.has_return_clamping
-        if is_return and range_w > 12:
-            x_peak1 = self.time_to_x(self.start_time + self.attack_time)
-            x_peak2 = self.time_to_x(self.start_time + self.attack_time + self.hold_time)
-
-            # Phase 1: Attack / Zoom In (Thin blue strip along bottom line)
-            p.setPen(QPen(QColor("#3d8cff"), 1.0))
-            p.setBrush(QColor(61, 140, 255, 170))
-            p.drawRoundedRect(QRectF(x_in, 26, max(2.0, x_peak1 - x_in), 7), 2, 2)
-
-            # Phase 2: Peak Hold (Vibrant Green Draggable Pill at y: 21 to 34)
-            p.setPen(QPen(QColor("#ffffff"), 1.2))
-            p.setBrush(QColor(80, 223, 116, 230))
-            hold_rect = self.hold_pill_rect()
-            p.drawRoundedRect(hold_rect, 3, 3)
-            if hold_rect.width() >= 32:
-                p.setFont(QFont("Segoe UI", 7, QFont.Bold))
-                p.setPen(QColor("#082210"))
-                p.drawText(hold_rect, Qt.AlignCenter, "HOLD")
-            elif hold_rect.width() >= 14:
-                # Grip lines
-                p.setPen(QPen(QColor("#082210"), 1.2))
-                cx = hold_rect.center().x()
-                p.drawLine(QPointF(cx - 2, 24), QPointF(cx - 2, 31))
-                p.drawLine(QPointF(cx + 2, 24), QPointF(cx + 2, 31))
-
-            # Phase 3: Ease Out Return to 1.0x (Thin blue strip along bottom line)
-            p.setPen(QPen(QColor("#3d8cff"), 1.0))
-            p.setBrush(QColor(61, 140, 255, 140))
-            p.drawRoundedRect(QRectF(x_peak2, 26, max(2.0, x_out - x_peak2), 7), 2, 2)
-        else:
-            # Standard connecting thin bar along bottom line of ruler
-            p.setPen(QPen(QColor("#3d8cff"), 1.2))
-            p.setBrush(QColor(61, 140, 255, 180))
-            p.drawRoundedRect(QRectF(x_in, 26, range_w, 7), 2, 2)
+        # Standard connecting thin bar along bottom line of ruler
+        p.setPen(QPen(QColor("#3d8cff"), 1.2))
+        p.setBrush(QColor(61, 140, 255, 180))
+        p.drawRoundedRect(QRectF(x_in, 26, range_w, 7), 2, 2)
 
         # IN Handle (Left Tab at y: 22 to 35)
         p.setPen(QPen(QColor("#ffffff"), 1.2))
@@ -632,38 +465,14 @@ class VFXRangeTimelineWidget(QWidget):
         effect_name = self.dialog.effect.get("name", "Visual FX")
         fx_pill_rect = QRectF(x_in, 57, range_w, 26)
 
-        if is_return and range_w > 20:
-            x_p1 = self.time_to_x(self.start_time + self.attack_time)
-            x_p2 = self.time_to_x(self.start_time + self.attack_time + self.hold_time)
-
-            # Attack section
-            p.setPen(QPen(QColor(61, 140, 255, 220), 1))
-            p.setBrush(QColor(61, 140, 255, 60))
-            p.drawRoundedRect(QRectF(x_in, 57, max(1.0, x_p1 - x_in), 26), 3, 3)
-
-            # Peak hold section
-            p.setPen(QPen(QColor(80, 223, 116, 220), 1.5))
-            p.setBrush(QColor(80, 223, 116, 80))
-            p.drawRoundedRect(QRectF(x_p1, 57, max(1.0, x_p2 - x_p1), 26), 3, 3)
-
-            # Ease out section
-            p.setPen(QPen(QColor(61, 140, 255, 200), 1, Qt.DashLine))
-            p.setBrush(QColor(61, 140, 255, 45))
-            p.drawRoundedRect(QRectF(x_p2, 57, max(1.0, x_out - x_p2), 26), 3, 3)
-
-            p.setFont(QFont("Segoe UI", 8, QFont.Bold))
-            p.setPen(ui_color('text_main'))
-            p.drawText(fx_pill_rect.adjusted(8, 0, -8, 0), Qt.AlignLeft | Qt.AlignVCenter,
-                       f"★ {effect_name}  ↗ Peak Hold ↘ 1.0x")
-        else:
-            # Solid standard visual FX pill
-            p.setPen(QPen(QColor(61, 140, 255, 200), 1.2))
-            p.setBrush(ui_color('bg_selected'))
-            p.drawRoundedRect(fx_pill_rect, 4, 4)
-            p.setFont(QFont("Segoe UI", 8, QFont.Bold))
-            p.setPen(ui_color('text_selected'))
-            p.drawText(fx_pill_rect.adjusted(8, 0, -8, 0), Qt.AlignLeft | Qt.AlignVCenter,
-                       f"★ {effect_name} ({self.duration:.2f}s)")
+        # Solid standard visual FX pill
+        p.setPen(QPen(QColor(61, 140, 255, 200), 1.2))
+        p.setBrush(ui_color('bg_selected'))
+        p.drawRoundedRect(fx_pill_rect, 4, 4)
+        p.setFont(QFont("Segoe UI", 8, QFont.Bold))
+        p.setPen(ui_color('text_selected'))
+        p.drawText(fx_pill_rect.adjusted(8, 0, -8, 0), Qt.AlignLeft | Qt.AlignVCenter,
+                   f"★ {effect_name} ({self.duration:.2f}s)")
 
         # -------------------------------------------------------------
         # A1 Audio Track Lane (if present)
@@ -719,12 +528,6 @@ class VFXRangeTimelineWidget(QWidget):
             self.drag_mode = "out"
             return
 
-        # Check HOLD pill on ruler (drags hold location within effect)
-        if self.has_return_clamping and self.hold_pill_rect().adjusted(-2, -3, 2, 3).contains(pos):
-            self.drag_mode = "hold"
-            self.drag_offset_t = self.drag_start_t - (self.start_time + self.attack_time)
-            return
-
         # Check Range body (thin clamper bar on bottom line of ruler)
         if y <= 36 and self.range_bar_rect().adjusted(-2, -3, 2, 3).contains(pos):
             self.drag_mode = "range"
@@ -752,14 +555,6 @@ class VFXRangeTimelineWidget(QWidget):
                 new_end = max(self.start_time + 0.05, min(clip_dur, t))
                 new_dur = max(0.05, new_end - self.start_time)
                 self.rangeChanged.emit(self.start_time, new_dur)
-            elif self.drag_mode == "hold":
-                new_hold_start = t - self.drag_offset_t
-                max_att = max(0.01, self.duration - self.hold_time - 0.01)
-                new_att = max(0.01, min(max_att, new_hold_start - self.start_time))
-                new_att = round(new_att, 3)
-                self.dialog.on_property_edited("zoom_attack_duration", new_att)
-                if getattr(self.dialog, "props_panel", None):
-                    self.dialog.props_panel.sync_from_effect()
             elif self.drag_mode == "range":
                 curr_dur = self.duration
                 new_in = max(0.0, min(clip_dur - curr_dur, t - self.drag_offset_t))
@@ -773,9 +568,6 @@ class VFXRangeTimelineWidget(QWidget):
         if self.in_handle_rect().contains(pos) or self.out_handle_rect().contains(pos):
             self.setCursor(Qt.SizeHorCursor)
             self.setToolTip("Drag handle to adjust effect timing")
-        elif self.has_return_clamping and self.hold_pill_rect().contains(pos):
-            self.setCursor(Qt.SizeAllCursor)
-            self.setToolTip("Drag to position Hold section within effect")
         elif y >= 22 and y <= 36 and self.range_bar_rect().contains(pos):
             self.setCursor(Qt.SizeAllCursor)
             self.setToolTip("Drag to slide effect range")
@@ -1092,7 +884,7 @@ class VFXTimingDialog(QDialog):
                     e[key] = value
 
         # If timing or return values changed, update timeline widget and header readouts
-        if key in ("start_time", "duration", "zoom_return", "zoom_hold_duration", "zoom_attack_duration", "timing_mode"):
+        if key in ("start_time", "duration", "timing_mode"):
             self.update_header_readouts()
             if getattr(self, "timeline_widget", None) is not None:
                 self.timeline_widget.update()

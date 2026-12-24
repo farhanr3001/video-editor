@@ -23,6 +23,7 @@ Rectangle {
     property real fadeIn: 0
     property real fadeOut: 0
     property bool retime: false
+    property bool noFade: false         // A zoom item has nothing to fade.
     property bool linked: false
     property bool hasEffects: false
     property string effectLabel: ""
@@ -94,7 +95,7 @@ Rectangle {
         }
     }
     Repeater {
-        model: clip.width>=34 && (clip.audio || clip.selected || clip.hovered) ? 2 : 0
+        model: !clip.noFade && clip.width>=34 && (clip.audio || clip.selected || clip.hovered) ? 2 : 0
         Shape {
             required property int index
             x: index===0 ? Math.max(5,clip.fadeWidthIn) : clip.width-Math.max(5,clip.fadeWidthOut)

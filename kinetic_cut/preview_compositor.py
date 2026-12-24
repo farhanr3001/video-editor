@@ -17,7 +17,8 @@ from .image_cache import ImageCache, FileImageCache
 class SceneContext:
     def __init__(self, project, frames, active, fallback, interactive, raster_scale, draw_captions=True):
         from .widgets import PreviewCanvas
-        self.project=project; self.frames=frames; self.active_frames=active; self.fallback_frames=fallback
+        from .zoom_layer import scene
+        self.project=scene(project); self.frames=frames; self.active_frames=active; self.fallback_frames=fallback
         self.frame=QImage(); self.text_rects={}; self.effect_cache={}; self.crop_cache={}
         self.still_cache=FileImageCache(64*1024**2,16)
         self.selected_item_id=''; self.transform_controls_visible=False

@@ -37,6 +37,8 @@ def run(path):
                 seconds=round(time.monotonic()-started,2))
 
 if __name__=='__main__':
+    # Each module has its own process and home folder. Rerun any failure alone (--retry-failed) before believing it: a busy PC trips timing tests.
+    jobs = int(sys.argv[sys.argv.index('--jobs')+1]) if '--jobs' in sys.argv else 2
     paths = sorted((root/'tests').glob('test*.py'))
     previous = None
     if '--retry-failed' in sys.argv:
@@ -44,7 +46,7 @@ if __name__=='__main__':
         failed = {r['module'] for r in previous['modules'] if r['code'] != 0}
         paths = [p for p in paths if p.name in failed]
     results=[]
-    with concurrent.futures.ThreadPoolExecutor(max_workers=2) as executor:
+    with concurrent.futures.ThreadPoolExecutor(max_workers=jobs) as executor:
         for result in executor.map(run, paths):
             results.append(result)
             print(json.dumps(result), flush=True)

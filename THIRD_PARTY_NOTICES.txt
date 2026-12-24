@@ -142,3 +142,14 @@ DirectML, Microsoft, MIT) and NumPy 1.26.4 (BSD-3-Clause). Their licence files s
 installed component. Tracking runs on the graphics card only.
 - https://pypi.org/project/onnxruntime-directml/1.23.0/
 - https://pypi.org/project/numpy/1.26.4/
+
+## Face Swap (optional download, not included in the base application)
+
+Downloaded on first use after asking, checked against pinned SHA-256 hashes, for non-commercial use:
+hyperswap_1c_256, xseg_1, yoloface_8n, arcface_w600k_r50 and gfpgan_1.4 (ONNX), from the FaceFusion
+project's model releases. Each model keeps its own author's terms; check them before any other use.
+OpenCV headless 4.10.0.84 (Apache-2.0) is installed beside them. The runtime is the one listed
+under Face filter tracking. The processing steps follow FaceFusion's published pipeline.
+- https://github.com/facefusion/facefusion-assets/releases
+- https://github.com/facefusion/facefusion
+- https://pypi.org/project/opencv-python-headless/4.10.0.84/

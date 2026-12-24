@@ -70,9 +70,14 @@ def focal_point(rect, effect):
                    rect.top() + float(effect.get('center_y', .5)) * rect.height())
 
 
-def target_rect(rect, effect):
+def target_rect(rect, effect, canvas=None, item=None):
     """The clip's box once the zoom has arrived."""
     zoom_x, zoom_y = visual_fx.zoom_targets(effect)
+    if effect.get('zoom_aim') and canvas is not None:
+        from .zoom_picture import view
+        frame = canvas.composition_rect(); seen = view(effect, visual_fx.clip_place(canvas.project, item))
+        left, top = ((r - s) / size for r, s, size in ((rect.left(), frame.left() + seen.left() * frame.width(), seen.width()), (rect.top(), frame.top() + seen.top() * frame.height(), seen.height())))
+        return QRectF(frame.left() + left, frame.top() + top, rect.width() / seen.width(), rect.height() / seen.height())
     focal = focal_point(rect, effect)
     return QRectF(focal.x() - (focal.x() - rect.left()) * zoom_x, focal.y() - (focal.y() - rect.top()) * zoom_y,
                   rect.width() * zoom_x, rect.height() * zoom_y)
@@ -84,7 +89,7 @@ def box(canvas, item):
     if not found or found[0].id != getattr(item, 'id', None):
         return None
     rect = base_rect(canvas, found[0])
-    return (found[0], target_rect(rect, found[1])) if rect else None
+    return (found[0], target_rect(rect, found[1], canvas, found[0])) if rect else None
 
 
 def draw_focal(canvas, painter):
@@ -123,7 +128,7 @@ def begin(canvas, mode, handle, point):
     canvas.drag_handle = handle
     canvas.drag_origin = QPointF(point).toPoint()
     canvas.drag_zoom = dict(effect=effect, rect=QRectF(rect), start=visual_fx.zoom_targets(effect),
-                            press=QPointF(point), centre=target_rect(rect, effect).center())
+                            press=QPointF(point), centre=target_rect(rect, effect, canvas, item).center())
     if mode != 'zoom_focal':
         visual_fx.HELD.add(id(effect))      # Show the arrived zoom while its size is dragged.
     canvas.update()
@@ -158,7 +163,8 @@ def drag(canvas, point):
         effect['center_y'] = round(min(1., max(0., (point.y() - rect.top()) / rect.height())), 3)
         return
     now, press = _unturned(canvas, point), _unturned(canvas, state['press'])
-    focal, centre = focal_point(rect, effect), state['centre']
+    # What a clip grows around in the viewer: the focal point, or the middle of the frame for a zoom that travels to it.
+    focal, centre = canvas.composition_rect().center() if effect.get('zoom_aim') else focal_point(rect, effect), state['centre']
     start_x, start_y = state['start']
     limit = lambda value: round(min(HIGH, max(LOW, value)), 3)
     if canvas.drag_mode == 'zoom_scale':
@@ -189,6 +195,6 @@ def share(inspector, effect):
     """Give the dragged values to the same effect on the other selected clips."""
     for _, other in inspector.effect_targets():
         if other is not effect:
-            for key in ('center_x', 'center_y', 'zoom_target', 'zoom_target_y', 'zoom_linked'):
+            for key in ('center_x', 'center_y', 'zoom_target', 'zoom_target_y', 'zoom_linked', 'zoom_aim'):
                 if key in effect:
                     other[key] = effect[key]

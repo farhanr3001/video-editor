@@ -62,7 +62,7 @@ TOOLS=[
     tool('transcript_job_control','Cancel source transcription. Completed source indexes remain reusable; no timeline edits are made.',{'job_id':S},('job_id',)),
     tool('get_state','Read current project, revision, selection and task status. section=all (default) returns the project with timeline fields still at their defaults omitted (detail=full restores every field) and captions in compact form (a shared caption_styles table and timed-word counts instead of word timings); captions returns full captions with word timings, optionally limited to start/end timeline seconds (section=all also honours start/end for timeline items and captions); summary omits the project; diagnostics is summary plus the playback/renderer diagnostics block, only needed when debugging playback.',{'timeline_id':S,'section':{'type':'string','enum':['all','summary','diagnostics','captions']},'start':{'type':'number','minimum':0},'end':{'type':'number','minimum':0},'detail':{'type':'string','enum':['compact','full']}},readonly=True),
     tool('get_capabilities','Discover every editable data field, edit operation, available effect and tool workflow.',readonly=True),
-    tool('timelines','List the project timelines, or duplicate, rename, open or delete one. duplicate copies a timeline (default: the open one) under a new name WITHOUT opening it, so you can build on the copy with timeline_id in get_state, apply_edits, get_timeline_summary and create_edit_contact_sheet while the user keeps editing. open switches the visible editor: only when the user asks. delete removes a closed timeline and cannot be undone.',{'operation':{'type':'string','enum':['list','duplicate','rename','open','delete'],'default':'list'},'timeline_id':S,'name':S}),
+    tool('timelines','List the project timelines, or create, duplicate, rename, open or delete one. create adds an empty timeline without opening it, at width x height when given (1080 x 1920 portrait, 1920 x 1080 landscape), else at the size of the open one. duplicate copies a timeline (default: the open one) under a new name WITHOUT opening it, so you can build on the copy with timeline_id in get_state, apply_edits, get_timeline_summary and create_edit_contact_sheet while the user keeps editing. open switches the visible editor: only when the user asks. delete removes a closed timeline and cannot be undone.',{'operation':{'type':'string','enum':['list','create','duplicate','rename','open','delete'],'default':'list'},'timeline_id':S,'name':S,'width':{'type':'integer'},'height':{'type':'integer'}}),
     tool('apply_edits','Apply an atomic batch as ONE undo step. Requires the revision from get_state. Large batches are prepared in the background, so send related operations together. timeline_id edits a timeline that is not open, without showing it (use the revision from get_state with the same timeline_id). See get_capabilities for operations. All times in seconds.',{'timeline_id':S,'revision':S,'operations':{'type':'array','items':O,'minItems':1,'maxItems':500}},('revision','operations')),
     tool('synthesize_dialogue','Synthesize voiceover speech using local neural TTS (Adam Narrator or other voices) and place it directly on the timeline with waveform and caption-ready role="source_audio".',{'text':S,'voice':{'type':'string','default':'adam-narrator'},'start':N,'track':S,'rate':{'type':'integer','minimum':-50,'maximum':50},'pitch':{'type':'integer','minimum':-20,'maximum':20},'gain_db':N},('text',)),
     tool('apply_visual_fx','Apply and configure a Visual FX (Punch Zoom, Camera Shake, Crash Zoom, etc.) with custom parameters on any timeline clip in one call.',{'item_id':S,'effect':S,'properties':O},('item_id','effect')),
@@ -686,14 +686,18 @@ class EditorAPI:
         for snapshot in w._history:snapshot.other_timelines=list(rows)
         w.timeline_sessions.sync()
         if hasattr(w,'autosave_debounce_timer'):w.autosave_debounce_timer.start()
-    def call_timelines(self,operation='list',timeline_id='',name=''):
+    def call_timelines(self,operation='list',timeline_id='',name='',width=None,height=None):
         from . import project_timelines as T
         w=self.w; project=w.project
         if operation!='list':self.outside_compound()
         known={row['id'] for row in T.choices(project)}; target=timeline_id or project.active_timeline_id
         if target not in known:raise ValueError('Unknown timeline_id; use timelines to list them.')
+        if (width is not None or height is not None) and (operation!='create' or width is None or height is None):raise ValueError('width and height go together, with operation create. To resize a timeline, use apply_edits with a settings operation and its timeline_id.')
         created=''
-        if operation=='duplicate':
+        if operation=='create':
+            row=T.blank(project,name,(width,height) if width is not None else None); created=row['id']
+            project.other_timelines=project.other_timelines+[row]; self.parked_changed()
+        elif operation=='duplicate':
             w.flush_text_edit()
             # While the user is dragging, copy the last finished state rather than a half-moved clip.
             source=w._history[w._history_index] if self.moving() and w._history_index>=0 else project
@@ -714,7 +718,7 @@ class EditorAPI:
         elif operation=='delete':
             if not timeline_id:raise ValueError('delete needs timeline_id')
             T.remove(project,{target}); w.timeline_sessions.banks.pop(target,None); self.parked_changed()
-        elif operation!='list':raise ValueError('Use list, duplicate, rename, open or delete')
+        elif operation!='list':raise ValueError('Use list, create, duplicate, rename, open or delete')
         return dict(timelines=[T.summary(w.project,row['id']) for row in T.choices(w.project)],**(dict(created_id=created) if created else {}))
     def install(self,stage):
         self.w.commit_history(); self.w._restoring=True

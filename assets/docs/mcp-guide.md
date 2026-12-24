@@ -167,7 +167,7 @@ For ordinary unrotated media, current input scaling is based on the **full sourc
 
 At zero anchor offset, the layer center is `(x * project_width, y * project_height)`. This explains why cropping and increasing zoom can require a new position. To move the image left, reduce x from its current value; to move it up, reduce y. Do not use the old guide's negative x/y guesses as generic centering recipes. Determine the subject's source location, account for crop and inspect the delivered frame.
 
-Read the current project's aspect ratio/FPS from state and set these only within the requested task. Current project validation accepts 64–8192 dimensions and 1–240fps. `video_1` is the usual lowest picture lane, but read the actual ordered tracks before layering. A track ID identifies a lane, not a required content layout.
+Read the current timeline's aspect ratio/FPS from state and set these only within the requested task. Every timeline has its own frame size and frame rate, so one project can hold a 1080 × 1920 portrait and a 1920 × 1080 landscape timeline; `timelines` lists each one's `width` and `height`. To resize one, send `apply_edits` with `{"op": "settings", "values": {"width": 1920, "height": 1080}}`, plus its `timeline_id` if it is not open. To start one at a given size, use `timelines` with `operation: "create"`, `name`, `width` and `height`. Both dimensions must be even. Resizing never moves or rescales clips or captions: check a preview or contact sheet and reframe with further edits. Exports use the timeline's own size. Current project validation accepts 64–8192 dimensions and 1–240fps. `video_1` is the usual lowest picture lane, but read the actual ordered tracks before layering. A track ID identifies a lane, not a required content layout.
 
 `apply_vertical_framing` supports `center_and_fill`, `fit_width`, `fill_916`. It operates on existing specified tracks: it is not a promise to create every foreground/background copy or solve subject framing automatically. When building a background pair, preserve matching source timing/retime and avoid adding a second audible copy. Background-role rendering uses the project's blur/brightness settings; other Gaussian Blur effects are separate settings.
 
@@ -175,7 +175,7 @@ Read the current project's aspect ratio/FPS from state and set these only within
 
 Discover the full Effects catalog through capabilities. Visual FX camera/zoom effects are one subset; creative colour, distortion, blur, finishing, speed, titles, graphics and transitions have distinct workflows. Do not freeze a global effect count into an editing plan.
 
-`apply_visual_fx` uses `item_id`, `effect`, `properties`. Current parameter names include **`zoom_start`, `zoom_target`**, `timing_mode`, `start_time`, `duration`, `easing`, `zoom_return`. The old `start_zoom` / `target_zoom` examples were wrong. Inspect the effect's returned properties and live inspector for the installed build's controls.
+`apply_visual_fx` uses `item_id`, `effect`, `properties`. Current parameter names include **`zoom_start`, `zoom_target`**, `timing_mode`, `start_time`, `duration`, `easing`, `zoom_return`. A zoom is three parts that add up to `duration`: `zoom_attack_duration` (zoom in), `zoom_hold_duration` (hold) and, with `zoom_return` true, the rest is a smooth zoom out. With `zoom_return` false it holds until `duration` ends and then cuts back to normal: a zoom never lasts past its `duration`. Set only `duration` and the hold stretches while the zoom keeps its speed; set only the parts and `duration` follows. For one slow move, use Slow Push-In or set `zoom_attack_duration` equal to `duration`. A zoom is kept inside its clip. Zooms saved without `zoom_phases` keep their old behaviour. The old `start_zoom` / `target_zoom` examples were wrong. Inspect the effect's returned properties and live inspector for the installed build's controls.
 
 ```json
 {
@@ -184,6 +184,10 @@ Discover the full Effects catalog through capabilities. Visual FX camera/zoom ef
   "properties":{"timing_mode":"clip_start","start_time":0,"duration":4,"zoom_start":1,"zoom_target":1.12,"easing":"Linear"}
 }
 ```
+
+Where a zoom goes: `center_x` / `center_y` are a place in the clip's own picture (0..1). With `zoom_aim` true that place ends up in the middle of the frame, and the view stops at the edge of the picture so no black shows; new zooms on a clip that covers the frame use this, so a wide clip in 9:16 can be zoomed anywhere, including the parts outside the frame. With `zoom_aim` missing or false the clip grows around that place instead (small clips such as a webcam, and older projects). `zoom_target_y` with `zoom_linked` false stretches one direction.
+
+Zoom layer: a zoom can be a timeline item of its own (`role` `graphic`, `graphic_type` `Zoom Layer`) that moves every video and image clip on the lanes below it while it plays. Create one with `editor_command` `add_title_object` using a zoom name, a video track and a start; change it with `apply_visual_fx` on that item. Its item `duration` is the length of the zoom; `center_x` / `center_y` are places in the frame (0..1) and may go outside it to reach cropped-off parts. Titles, graphics, captions and `background` role clips stay still.
 
 This assumes a clip long enough for the 4-second effect. `entire_clip`, `clip_start`, `clip_end`, `playhead` timing modes have different placement semantics; verify effects after trims/splits. Do not leave an effect starting beyond the visible clip. These procedural motions do not automatically detect a face/object merely because an effect name mentions one.
 
@@ -281,7 +285,7 @@ Use `seek` then `get_preview` at the opening, cuts, maximum zoom, transition bou
 
 `anchor_captions_to_video` positions specified cards just inside the bottom of the active webcam track using evaluated midpoint geometry. Supply a fresh revision and caption IDs. It rejects some unsafe/undersized/rotated regions; independently review animated framing throughout the card.
 
-Audio fields such as `gain_db`, fades and `auto_duck` / `duck_amount_db` are available through project/clip edits. Enabling ducking does not add an audio clip. Read the actual roles, mute states and linked clips to avoid unintended duplicated audio. These are control contracts, not prescribed gain values or mixing preferences.
+Clip `ear_left` and `ear_right` (0–100, default 100) set how loud each ear is; an ear turned down hands its sound to the other, so `ear_left` 0 plays everything in the right ear, whereas `pan` only turns one side down. Audio fields such as `gain_db`, fades and `auto_duck` / `duck_amount_db` are available through project/clip edits. Enabling ducking does not add an audio clip. Read the actual roles, mute states and linked clips to avoid unintended duplicated audio. These are control contracts, not prescribed gain values or mixing preferences.
 
 For visual inspection use actual preview/captures first. GPU preview minification, hardware decode, composition, AI inference and export encoding are different subsystems. Preview/export parity must be checked for the actual edit; do not disable effects, lower output resolution or change FPS to hide a problem. A high-quality still frame or scene-graph frame counter is not proof of smooth playback or delivered video FPS.
 
@@ -330,7 +334,7 @@ Source-derived list for 1.1.27. `tools/list` supplies actual JSON schemas, requi
 | `transcript_job_control` | `job_id` | — |
 | `get_state` | — | `section` (`all`, `summary`, `diagnostics`, `captions`), `start`, `end`, `detail` (`compact`, `full`), `timeline_id` |
 | `get_capabilities` | — | — |
-| `timelines` | — | `operation` (`list`, `duplicate`, `rename`, `open`, `delete`), `timeline_id`, `name` |
+| `timelines` | — | `operation` (`list`, `create`, `duplicate`, `rename`, `open`, `delete`), `timeline_id`, `name`; `create` also takes `width` and `height` together (default: the open timeline's size), does not open the new timeline and returns `created_id` |
 | `apply_edits` | `revision`, `operations` | `timeline_id` |
 | `synthesize_dialogue` | `text` | `voice`, `start`, `track`, `rate`, `pitch`, `gain_db` |
 | `apply_visual_fx` | `item_id`, `effect` | `properties` |

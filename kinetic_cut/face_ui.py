@@ -47,7 +47,10 @@ def ensure(window):
     if getattr(window, '_face_busy', False) or getattr(window, '_closing', False): return
     failed = window.__dict__.setdefault('_face_failed', set()); project = window.project
     todo = [(i, m) for i, m in pending(project) if (i.id, repr(face_runtime.plan(m, i, ff.guide_of(i)))) not in failed]
-    if not todo: ff._wanted.clear(); return
+    if not todo:
+        ff._wanted.clear()
+        from .face_swap_ui import ensure as prepare_swaps          # the same card, so one after the other
+        prepare_swaps(window); return
     setup = None
     if not face_runtime.ready():
         if getattr(window, '_face_declined', False): return
@@ -157,6 +160,15 @@ class FaceBoxDialog(QDialog):
         return [round(b.x(), 4), round(b.y(), 4), round(b.width(), 4), round(b.height(), 4)] if b.width() > .03 and b.height() > .03 else None
 
 
+def ask_for_box(window, item, media, box):
+    """Show the clip's picture at the playhead and return the box drawn on it, or None."""
+    from .still_frame import decode_frame
+    try: frame = decode_frame(media.path, media.kind, item.source_time(min(max(window.project.playhead, item.start), item.start + item.duration - .001)), window.settings.get('ffmpeg', 'ffmpeg'))
+    except Exception as error: QMessageBox.warning(window, 'Face box', 'The frame could not be read: ' + str(error)[-300:]); return None
+    crop = item.crop.clamped(); frame = frame.copy(round(crop.x * frame.width()), round(crop.y * frame.height()), max(2, round(crop.width * frame.width())), max(2, round(crop.height * frame.height())))
+    dialog = FaceBoxDialog(window, frame, box); return dialog.box() if dialog.exec() == QDialog.Accepted else None
+
+
 class FaceControls(QWidget):
     def __init__(self, inspector):
         super().__init__(inspector); self.inspector = inspector; self.rows = {}; self.built = []; self.current_layout = None; self.is_tracked = False
@@ -237,12 +249,8 @@ class FaceControls(QWidget):
     def draw_box(self):
         window, item, media = self._item()
         if not item or not media or getattr(window, 'current_page', 0) != 0: return
-        from .still_frame import decode_frame
-        try: frame = decode_frame(media.path, media.kind, item.source_time(min(max(window.project.playhead, item.start), item.start + item.duration - .001)), window.settings.get('ffmpeg', 'ffmpeg'))
-        except Exception as error: QMessageBox.warning(window, 'Face box', 'The frame could not be read: ' + str(error)[-300:]); return
-        crop = item.crop.clamped(); frame = frame.copy(round(crop.x * frame.width()), round(crop.y * frame.height()), max(2, round(crop.width * frame.width())), max(2, round(crop.height * frame.height())))
-        dialog = FaceBoxDialog(window, frame, ff.guide_of(item))
-        if dialog.exec() == QDialog.Accepted and dialog.box(): self.set_box(dialog.box())
+        box = ask_for_box(window, item, media, ff.guide_of(item))
+        if box: self.set_box(box)
 
     def set_box(self, box):
         window, item, _ = self._item()

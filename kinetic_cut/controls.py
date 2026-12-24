@@ -199,7 +199,7 @@ class InspectorSection(QWidget):
         self.enabled_button=None
         if enabled_callback:
             self.enabled_button=QToolButton(); self.enabled_button.setObjectName("sectionEnabled"); self.enabled_button.setCheckable(True); self.enabled_button.setText("●"); self.enabled_button.setFixedSize(26,18); self.enabled_button.setToolTip("Enable "+title); self.enabled_button.setAccessibleName("Enable "+title); self.enabled_button.toggled.connect(enabled_callback); header_layout.addWidget(self.enabled_button)
-        self.toggle = QToolButton(text=title)
+        self.toggle = QToolButton(text=title.replace('&','&&'))
         self.toggle.setProperty("sectionToggle", True); self.toggle.setCheckable(True); self.toggle.setChecked(expanded)
         self.toggle.setToolButtonStyle(Qt.ToolButtonTextBesideIcon)
         self.toggle.setSizePolicy(QSizePolicy.Expanding,QSizePolicy.Fixed); self.toggle.setMinimumHeight(30)

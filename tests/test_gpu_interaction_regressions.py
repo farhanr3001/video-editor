@@ -83,7 +83,13 @@ class GpuInteractionRegressions(unittest.TestCase):
             p.timeline[0].sharpen=value
             self.assertTrue(shader_supported(p.timeline[0]))
             self.assertFalse(GpuPreview.cpu_media(surface,'source'))
-        p.timeline[0].contrast=1.4
+        # Ordinary colours are never a reason to leave the graphics card.
+        for change in (dict(contrast=1.4),dict(brightness=-.2),dict(saturation=1.7),dict(grayscale=True),dict(colour_grade={'temperature':40.}),
+                       dict(effects=[dict(name=n,amount=60) for n in ('Warm Tone','Cool Tone','Sepia','Channel Swap')])):
+            for name,value in change.items():setattr(p.timeline[0],name,value)
+            p.__dict__['_edit_revision']=p.__dict__.get('_edit_revision',0)+1
+            self.assertTrue(shader_supported(p.timeline[0]),change);self.assertFalse(GpuPreview.cpu_media(surface,'source'),change)
+        p.timeline[0].composite_mode='Multiply';p.__dict__['_edit_revision']+=1
         self.assertTrue(GpuPreview.cpu_media(surface,'source'),'Unsupported operations retain exact compatibility')
 
     def test_marquee_movement_does_not_upload_a_viewport_texture(self):

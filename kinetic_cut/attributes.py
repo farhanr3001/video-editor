@@ -5,7 +5,7 @@ from PySide6.QtWidgets import QDialog,QVBoxLayout,QGridLayout,QLabel,QCheckBox,Q
 
 VIDEO=[("Composition Mode","composite_mode"),("Opacity","opacity"),("Position","position"),("Rotation Angle","rotation"),("Anchor Point","anchor"),("Pitch","pitch"),("Yaw","yaw"),
        ("Scale X","scale_x"),("Scale Y","scale_y"),("Crop Left","crop_left"),("Crop Right","crop_right"),("Crop Top","crop_top"),("Crop Bottom","crop_bottom"),("Crop Softness","crop_softness"),("Retain Image Position","retain_image_position"),("Horizontal Flip","flip_h"),("Vertical Flip","flip_v"),("Plugins / Effects","effects"),("Color Correction","grade")]
-AUDIO=[("Volume","gain_db"),("Pan","pan"),("Pitch","audio_pitch"),("Fades","fades"),("Plugins / Effects","effects"),("Mute","muted")]
+AUDIO=[("Volume","gain_db"),("Pan","pan"),("Left / Right Ear","ears"),("Pitch","audio_pitch"),("Fades","fades"),("Plugins / Effects","effects"),("Mute","muted")]
 VIDEO.append(('Keyframe Animation','keyframes'))
 TEXT=[("Font","font"),("Font Face","font_face"),("Color","color"),("Size","size"),("Line Spacing","line_spacing"),("Kerning","kerning"),("Alignment","alignment"),("Position","text_position"),("Zoom","text_zoom"),("Opacity","opacity"),("Anchor","text_anchor"),("Stroke","stroke"),("Drop Shadow","shadow"),("Background","background"),("Animation","animation")]
 
@@ -49,7 +49,7 @@ def apply(project,source,targets,category,selected):
                     if attr in src:setattr(dst,attr,copy.deepcopy(src[attr]))
         elif category=="audio":
             for key in selected:
-                for attr in {"audio_pitch":("pitch_semitones","pitch_cents"),"fades":("fade_in","fade_out")}.get(key,(key,)):
+                for attr in {"audio_pitch":("pitch_semitones","pitch_cents"),"fades":("fade_in","fade_out"),"ears":("ear_left","ear_right")}.get(key,(key,)):
                     if attr in source:setattr(item,attr,copy.deepcopy(source[attr]))
             item.fade_in=min(item.duration,item.fade_in); item.fade_out=min(item.duration,item.fade_out)
         else:
@@ -94,7 +94,7 @@ class PasteAttributesDialog(QDialog):
                       ('Crop',('crop_left','crop_right','crop_top','crop_bottom','crop_softness','retain_image_position')),
                       ('Composite',('composite_mode','opacity')),('Colour',('grade',)),
                       ('Effects',('effects',)),('Animation',('keyframes',))],
-            'audio': [('Levels',('gain_db','pan','muted')),('Pitch',('audio_pitch',)),('Fades',('fades',)),('Effects',('effects',))],
+            'audio': [('Levels',('gain_db','pan','ears','muted')),('Pitch',('audio_pitch',)),('Fades',('fades',)),('Effects',('effects',))],
             'text': [('Typography',('font','font_face','color','size','line_spacing','kerning','alignment')),
                      ('Transform',('text_position','text_zoom','text_anchor','opacity')),
                      ('Appearance',('stroke','shadow','background')),('Animation',('animation',))]}

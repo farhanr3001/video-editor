@@ -235,7 +235,7 @@ def decompose(project,item_id):
     if any(project.track_states.get(i.track,{}).get('locked') for i in pieces):raise ValueError('Unlock the compound tracks first.')
     def changed(i):
         if i.track in project.video_tracks:return not untouched(i) or i.muted
-        return bool(i.gain_db or i.pan or i.pitch_semitones or i.pitch_cents or i.muted or i.fade_in or i.fade_out or i.keyframes or i.effects or abs(i.speed-1)>1e-6)
+        return bool(i.gain_db or i.pan or i.ear_left!=100 or i.ear_right!=100 or i.pitch_semitones or i.pitch_cents or i.muted or i.fade_in or i.fade_out or i.keyframes or i.effects or abs(i.speed-1)>1e-6)
     if any(changed(i) for i in pieces):raise ValueError('Remove the crop, effects, speed and volume changes on the compound first; its clips cannot carry them.')
     if any(i.id in (t.left_item_id,t.right_item_id) for t in project.transitions for i in pieces):raise ValueError('Remove the transition on the compound first.')
     if project.track_states.get('subtitle_1',{}).get('locked') and media.compound.get('captions'):raise ValueError('Unlock the subtitle layer first.')

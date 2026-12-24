@@ -91,8 +91,12 @@ def apply(project, item, values):
 
 def records_from_settings(settings):
     """Validated saved presets, in saved order (shared by the inspector and Auto 3-layer layout)."""
+    return named_records(settings.get(KEY, []), validate)
+
+
+def named_records(raw, check):
+    """Saved {id, name, values} records that `check` accepts, without duplicates."""
     records = []
-    raw = settings.get(KEY, [])
     if isinstance(raw, list):
         for record in raw[:200]:
             try:
@@ -100,7 +104,7 @@ def records_from_settings(settings):
                 if not isinstance(name, str) or not name.strip() or len(name) > 80: continue
                 if not isinstance(identity, str) or not identity or len(identity) > 80: continue
                 if any(r['id'] == identity or r['name'].casefold() == name.strip().casefold() for r in records): continue
-                records.append(dict(id=identity, name=name.strip(), values=validate(record['values'])))
+                records.append(dict(id=identity, name=name.strip(), values=check(record['values'])))
             except (KeyError, TypeError, ValueError): continue
     return records
 
@@ -129,22 +133,26 @@ class PresetNameDialog(QDialog):
 
 
 class VideoPresetStrip(QWidget):
+    noun = 'video preset'
+
     def __init__(self, panel):
         super().__init__(panel); self.panel = panel; self.window = panel.window; self.records = []
         layout = QVBoxLayout(self); layout.setContentsMargins(8, 8, 8, 6); layout.setSpacing(5)
-        buttons = QHBoxLayout(); buttons.setSpacing(6)
+        self.buttons = buttons = QHBoxLayout(); buttons.setSpacing(6)
         self.save = QPushButton('Save preset'); self.delete = QPushButton('Delete preset')
         buttons.addWidget(self.save); buttons.addWidget(self.delete); layout.addLayout(buttons)
         self.combo = SafeComboBox(); self.combo.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Fixed)
         self.combo.setToolTip('Apply the preset to all selected, unlocked video/image clips.')
         layout.addWidget(self.combo)
         self.save.setToolTip('Save the inspected clip’s Video-tab settings.')
-        self.save.clicked.connect(self.save_preset); self.delete.clicked.connect(self.delete_preset)
+        self.save.clicked.connect(self.update_preset); self.delete.clicked.connect(self.delete_preset)
         self.combo.activated.connect(self.apply_selected)
         self.reload()
 
+    def stored(self): return records_from_settings(self.window.settings)
+
     def reload(self, selected=None):
-        records = records_from_settings(self.window.settings)
+        records = self.stored()
         self.records = records
         self.combo.blockSignals(True); self.combo.clear()
         self.combo.addItem('No preset selected' if records else 'No presets saved', None)
@@ -197,22 +205,31 @@ class VideoPresetStrip(QWidget):
         except OSError as error:
             QMessageBox.warning(self, 'Preset could not be saved', str(error))
             return False
+        if selected: self.mark(selected)
+        self.refresh()
+        return True
+
+    def mark(self, selected):
+        """The inspected clip now wears this preset."""
         item = self.window.project.item_by_id(self.panel.item_id)
         if (selected and compatible(self.window.project, item)
                 and not self.window.project.track_states.get(item.track, {}).get('locked')
                 and item.video_preset_id != selected):
             item.video_preset_id = selected
             self.panel.changed.emit()
-        self.refresh()
-        return True
+
+    def capture_current(self):
+        item = self.window.project.item_by_id(self.panel.item_id)
+        return capture(self.panel, item) if compatible(self.window.project, item) else None
+
+    def update_preset(self, *_): self.save_preset()
 
     @edit_only
     def save_preset(self):
-        item = self.window.project.item_by_id(self.panel.item_id)
-        if not compatible(self.window.project, item): return
-        values = capture(self.panel, item); current = self.current()
+        values = self.capture_current(); current = self.current()
+        if values is None: return
         if current:
-            dialog = QMessageBox(self); dialog.setWindowTitle('Save video preset')
+            dialog = QMessageBox(self); dialog.setWindowTitle('Save ' + self.noun)
             dialog.setText('Overwrite current preset?'); dialog.setInformativeText(current['name'])
             overwrite = dialog.addButton('Overwrite', QMessageBox.AcceptRole)
             new = dialog.addButton('Save as new', QMessageBox.ActionRole)
@@ -223,8 +240,8 @@ class VideoPresetStrip(QWidget):
                 self.write(records, current['id']); return
             if dialog.clickedButton() is not new: return
         if len(self.records) >= 200:
-            QMessageBox.information(self, 'Video presets', 'Remove an unused preset before saving another.'); return
-        dialog = PresetNameDialog(self, self.records)
+            QMessageBox.information(self, self.noun.capitalize() + 's', 'Remove an unused preset before saving another.'); return
+        dialog = PresetNameDialog(self, self.records, 'Save ' + self.noun)
         if dialog.exec() != QDialog.Accepted: return
         record = dict(id=uid(), name=dialog.name.text().strip(), values=values)
         self.write([*copy.deepcopy(self.records), record], record['id'])
@@ -233,7 +250,7 @@ class VideoPresetStrip(QWidget):
     def delete_preset(self):
         current = self.current()
         if current is None: return
-        if QMessageBox.question(self, 'Delete video preset', 'Delete preset "' + current['name'] + '"?',
+        if QMessageBox.question(self, 'Delete ' + self.noun, 'Delete preset "' + current['name'] + '"?',
                                 QMessageBox.Yes | QMessageBox.Cancel, QMessageBox.Cancel) != QMessageBox.Yes: return
         self.write([copy.deepcopy(r) for r in self.records if r['id'] != current['id']])
 

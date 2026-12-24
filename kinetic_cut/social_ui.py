@@ -127,6 +127,11 @@ QFrame[dashed="true"] { background:@bg_input; border:1px dashed @border_subtle; 
 QFrame[notice="warning"] { background:@warning_soft; border:1px solid @warning_line; border-radius:10px; }
 QFrame[notice="danger"] { background:@danger_soft; border:1px solid @danger_line; border-radius:8px; }
 QFrame[notice="accent"] { background:@accent_soft; border:1px solid @accent_line; border-radius:10px; }
+QFrame[tab] { background:transparent; border:1px solid @border_subtle; border-radius:8px; }
+QFrame[tab]:hover, QFrame[tab]:focus { background:@bg_hover; border:1px solid @text_sub; }
+QFrame[tab="open"] { background:@accent_soft; border:1px solid @accent; }
+QFrame[tab="over"] { background:@danger_soft; border:1px solid @danger_line; }
+QFrame[tab="open_over"] { background:@danger_soft; border:1px solid @danger; }
 QFrame[chip="true"] { background:@bg_input; border:1px solid @border_subtle; border-radius:10px; }
 QLabel[pill] { border-radius:9px; padding:2px 8px; font-size:10px; font-weight:700; }
 QLabel[pill="success"] { background:@success_soft; color:@success; }
@@ -936,7 +941,8 @@ class PublishDialog(QDialog):
         from .social_publish import default_hashtags
         # The chips from last time exactly as the user left them (also after removing some); defaults only the first time.
         self.hashtags = list(data.get('hashtags') or []) if data.get('hashtags_saved') else default_hashtags(data.get('hashtags') or [])
-        self.overrides: dict[str, str] = {}
+        self.overrides: dict[str, str] = {}  # socials with their own text; the rest follow the main one
+        self.tab = 'main'
         self.caption_text = f"{info['name']} {' '.join(self.hashtags)}".strip()
         self.step = 'compose'; self.error = ''; self.progress: dict[str, dict] = {}; self.publish_accounts: list[dict] = []
         self.sched_date, self.sched_time = self.initial_schedule(data)
@@ -1041,8 +1047,66 @@ class PublishDialog(QDialog):
             self.c.connect(plat, 'connect', self)
         self.render()
 
+    # ---- the text: one main text, and own texts for the socials the user edited
+    def chosen_platforms(self, accounts=None) -> list[str]:
+        accounts = self.selected_accounts() if accounts is None else accounts
+        return [p for p in store.PLATFORMS if any(a['platform'] == p for a in accounts)]
+
+    def editing(self, accounts=None) -> str:
+        """What the box shows: 'main' or a platform. With one social there are no tabs, so its own text is the text."""
+        platforms = self.chosen_platforms(accounts)
+        if len(platforms) == 1:
+            return platforms[0] if platforms[0] in self.overrides else 'main'
+        return self.tab if self.tab in platforms else 'main'
+
+    def text_for(self, plat) -> str:
+        """What this platform would post."""
+        from .social_publish import strip_hashtags_for_x
+        if self.overrides.get(plat, '').strip():
+            return self.overrides[plat]
+        return strip_hashtags_for_x(self.caption_text) if plat == 'x' else self.caption_text
+
+    def usage(self, plat, accounts) -> tuple[int, int]:
+        from .social_text import length, limit
+        return length(plat, self.text_for(plat)), limit(plat, [a for a in accounts if a['platform'] == plat])
+
+    def too_long(self, accounts=None) -> list[tuple[str, int, int]]:
+        accounts = self.selected_accounts() if accounts is None else accounts
+        rows = [(p, *self.usage(p, accounts)) for p in self.chosen_platforms(accounts)]
+        return [row for row in rows if row[1] > row[2]]
+
+    @staticmethod
+    def over_text(plat, used, most) -> str:
+        from .social_text import WHAT
+        return f"{store.LABELS[plat]}: {used - most:,} over the {most:,}-character {WHAT.get(plat, 'caption')} limit."
+
+    def open_tab(self, plat):
+        self.tab = plat; self.render(); self.focus_text()
+
+    def focus_text(self, position=None):
+        cursor = self.caption.textCursor(); size = len(self.caption.toPlainText().encode('utf-16-le')) // 2
+        cursor.setPosition(size if position is None else min(position, size)); self.caption.setTextCursor(cursor); self.caption.setFocus()
+
     def caption_changed(self):
-        self.caption_text = self.caption.toPlainText(); self.update_caption_meta()
+        text = self.caption.toPlainText(); target = self.editing()
+        if target == 'main':
+            self.caption_text = text
+        elif target in self.overrides or text != self.text_for(target):  # typing in a social's tab gives it its own text
+            self.overrides[target] = text
+        self.update_texts()
+
+    def use_main_text(self, plat):
+        self.overrides.pop(plat, None); self.render(); self.focus_text()
+
+    def fit_youtube(self):
+        from .social_text import fit_youtube
+        fitted = fit_youtube(self.text_for('youtube'))
+        if fitted:
+            if len(self.chosen_platforms()) == 1 and 'youtube' not in self.overrides:
+                self.caption_text = fitted
+            else:
+                self.overrides['youtube'] = fitted; self.tab = 'youtube'
+            self.render(); self.focus_text()
 
     def add_tag(self):
         """Save what was typed (one tag, or several with spaces or commas) and put it in the headline box."""
@@ -1056,16 +1120,20 @@ class PublishDialog(QDialog):
                 self.hashtags.append(tag)
             if tag not in (t.lower() for t in hashtags_in(self.caption_text)):
                 self.caption_text = f'{self.caption_text.strip()} {tag}'.strip()
+            own = self.overrides.get(self.editing())
+            if own is not None and tag not in (t.lower() for t in hashtags_in(own)):
+                self.overrides[self.editing()] = f'{own.strip()} {tag}'.strip()
         self.tag_input.clear(); self.remember_tags(); self.render(focus_tag=True)
 
     def remove_tag(self, tag):
         from .social_publish import remove_hashtag
         self.hashtags = [t for t in self.hashtags if t != tag]
         self.caption_text = remove_hashtag(self.caption_text, tag)
+        self.overrides = {plat: remove_hashtag(text, tag) for plat, text in self.overrides.items()}
         self.remember_tags(); self.render()
 
     def copy_caption(self):
-        QGuiApplication.clipboard().setText(self.caption_text)
+        QGuiApplication.clipboard().setText(self.caption.toPlainText())
         self.copy_button.setText('Copied!'); self.copy_button.setIcon(icon('check', '@accent_ink'))
         QTimer.singleShot(1800, lambda: self.copy_button.isVisible() and (self.copy_button.setText('Copy'), self.copy_button.setIcon(icon('copy', '@accent_ink'))))
 
@@ -1084,22 +1152,9 @@ class PublishDialog(QDialog):
         platforms = {a['platform'] for a in (accounts if accounts is not None else self.selected_accounts())}
         return {plat: text for plat, text in self.overrides.items() if plat in platforms and text.strip()}
 
-    def add_override(self, plat):
-        from .social_publish import strip_hashtags_for_x
-        self.overrides[plat] = strip_hashtags_for_x(self.caption_text) if plat == 'x' else self.caption_text
-        self.render()
-
-    def remove_override(self, plat):
-        self.overrides.pop(plat, None); self.render()
-
-    def override_changed(self, plat, editor, count):
-        self.overrides[plat] = editor.toPlainText(); count.setText(f'{len(self.overrides[plat])} chars')
-        if plat == 'x':
-            restyle(count, tone='warning' if len(self.overrides[plat]) > 280 else '')
-
     def post_now(self):
         accounts = self.selected_accounts()
-        if not accounts:
+        if not accounts or self.too_long():
             return
         self.error = ''; self.remember_tags()
         self.publish_accounts = accounts; self.step = 'publishing'; self.busy = True
@@ -1148,13 +1203,15 @@ class PublishDialog(QDialog):
         self.render()
 
     def go_schedule(self):
-        if self.selected_accounts():
+        if self.selected_accounts() and not self.too_long():
             self.step = 'schedule'; self.render()
 
     def confirm_schedule(self):
         accounts = self.selected_accounts()
         if not accounts:
             self.error = 'Connect and select at least one social account before scheduling.'; self.render(); return
+        if over := self.too_long():
+            self.error = ' '.join(self.over_text(*row) for row in over); self.render(); return
         if slot_in_past(self.sched_date, self.sched_time):
             self.error = 'Selected time has already passed. Please choose an upcoming time slot.'; self.render(); return
         self.error = ''; self.saving = True; self.remember_tags(); self.render()
@@ -1186,7 +1243,8 @@ class PublishDialog(QDialog):
 
     # ---- rendering
     def render(self, focus_tag=False):
-        data = self.data()
+        data = self.data(); typing = self.step == 'compose' and hasattr(self, 'caption') and self.caption.hasFocus()
+        caret = self.caption.textCursor().position() if typing else 0
         titles = {'compose': ('Exported Clip — Post or Schedule', 'send'), 'schedule': ('Schedule Clip Post (Next 7 Days)', 'calendar'),
                   'publishing': ('Publishing to Selected Socials', 'send')}
         self.title.setText(titles[self.step][0]); self.head_icon.setPixmap(icon(titles[self.step][1], '@accent_ink').pixmap(16, 16))
@@ -1195,6 +1253,8 @@ class PublishDialog(QDialog):
         self.content_layout.addStretch(1)
         self.render_footer(data)
         restyle(self)
+        if typing and self.step == 'compose':  # an account check finished while the user was typing
+            self.focus_text(caret)
         if focus_tag and hasattr(self, 'tag_input'):
             self.tag_input.setFocus()
 
@@ -1275,19 +1335,30 @@ class PublishDialog(QDialog):
         QTimer.singleShot(0, self._place_corners)
 
         box = QVBoxLayout(); box.setSpacing(6)
-        top = QHBoxLayout(); top.addWidget(label('Post Headline & Hashtags (Applied across all selected socials)' if not self.overrides
-                                                 else 'Post Headline & Hashtags (Main caption: every social without its own box)', muted=True, size=11), 1)
-        self.chars = label('', muted=True, size=10); self.chars.setFont(QFont('Consolas', 8)); self.chars.setToolTip('YouTube Shorts titles hold up to 100 characters')
-        top.addWidget(self.chars)
+        target = self.editing(selected); platforms = self.chosen_platforms(selected)
+        top = QHBoxLayout(); top.addWidget(label('Post Headline & Hashtags', name='strong', size=12), 1)
+        self.chars = label('', muted=True, size=11); top.addWidget(self.chars)
         self.emoji_button = self.emoji_for(lambda: self.caption); top.addWidget(self.emoji_button)
         self.copy_button = push('Copy', 'link', 'copy', '@accent_ink', self.copy_caption, icon_size=12); top.addWidget(self.copy_button)
         box.addLayout(top)
-        self.caption = QPlainTextEdit(self.caption_text); self.caption.setProperty('social', True)
+        self.tabs = {}
+        if len(platforms) > 1:
+            row = FlowLayout(spacing=6)
+            for plat in ('main', *platforms):
+                row.addWidget(self.text_tab(plat))
+            holder = QWidget(); holder.setObjectName('flow'); holder.setLayout(row); holder.setSizePolicy(QSizePolicy.Preferred, QSizePolicy.Preferred); box.addWidget(holder)
+        self.caption = QPlainTextEdit(self.caption_text if target == 'main' else self.overrides.get(target, self.text_for(target))); self.caption.setProperty('social', True)
         self.caption.setPlaceholderText('Headline #gaming #funny...'); self.caption.setFixedHeight(92)
-        self.caption.setAccessibleName('Post headline and hashtags'); self.caption.textChanged.connect(self.caption_changed)
+        self.caption.setAccessibleName('Post headline and hashtags' if target == 'main' else f'{store.LABELS[target]} text'); self.caption.textChanged.connect(self.caption_changed)
         box.addWidget(self.caption)
-        notes = QHBoxLayout(); notes.addWidget(label('YouTube uses this as the title. Extra lines go in its description.', muted=True, size=10), 1)
-        self.x_note = label('', tone='info', size=10); notes.addWidget(self.x_note); box.addLayout(notes)
+        notes = QHBoxLayout(); self.text_note = label('', muted=True, size=10, wrap=True); notes.addWidget(self.text_note, 1)
+        self.main_button = push('Use Main Text', 'link', 'refresh', '@accent_ink', lambda _=False: self.use_main_text(self.editing()), 'Drop this separate text and follow the main text again', 11)
+        notes.addWidget(self.main_button, 0, Qt.AlignTop); box.addLayout(notes)
+        self.over_box = frame(notice='danger'); over = QHBoxLayout(self.over_box); over.setContentsMargins(10, 6, 8, 6); over.setSpacing(8)
+        self.over_label = label('', tone='danger', size=11, wrap=True); over.addWidget(self.over_label, 1)
+        self.fit_button = push('Keep Hashtags That Fit', 'outline', callback=self.fit_youtube, tooltip='Leave out the hashtags that do not fit in the YouTube title'); over.addWidget(self.fit_button)
+        self.edit_button = push('', 'outline'); self.edit_button.clicked.connect(lambda: self.open_tab(self.over_first)); over.addWidget(self.edit_button)
+        box.addWidget(self.over_box)
         box.addWidget(label('Saved hashtags — put in this box automatically on every new post', muted=True, size=10))
         tags = FlowLayout(spacing=6)
         for tag in self.hashtags:
@@ -1305,45 +1376,23 @@ class PublishDialog(QDialog):
         tags.addWidget(self.tag_add)
         holder = QWidget(); holder.setObjectName('flow'); holder.setLayout(tags); holder.setSizePolicy(QSizePolicy.Preferred, QSizePolicy.Preferred); box.addWidget(holder)
         self.content_layout.addLayout(box)
-        self.render_overrides(selected)
         if any(a['platform'] == 'tiktok' for a in selected):
             self.tiktok_draft = QCheckBox('Send to TikTok drafts'); self.tiktok_draft.setChecked(not data.get('tiktok_direct'))
             self.tiktok_draft.toggled.connect(lambda on: store.update(lambda d: d.__setitem__('tiktok_direct', not on)))
             self.content_layout.addWidget(self.tiktok_draft)
             self.content_layout.addWidget(label('You finish the post in the TikTok app: paste the caption with Copy, add a sound, then publish. '
                                                 'Posting straight to TikTok stays private until TikTok has audited your developer app.', muted=True, size=10, wrap=True))
-        self.update_caption_meta(selected)
+        self.update_texts(selected)
 
-    def render_overrides(self, selected):
-        """'+' separate caption boxes: one platform posts its own text; the rest keep using the main box."""
-        platforms = [p for p in store.PLATFORMS if any(a['platform'] == p for a in selected)]
-        if not platforms:
-            return
-        box = QVBoxLayout(); box.setSpacing(8)
-        for plat in platforms:
-            if plat not in self.overrides:
-                continue
-            card = frame(subtle=True); col = QVBoxLayout(card); col.setContentsMargins(10, 8, 10, 10); col.setSpacing(6)
-            head = QHBoxLayout(); head.setSpacing(6); head.addWidget(Glyph(plat, 16))
-            head.addWidget(label(f'{store.LABELS[plat]} caption', name='strong', size=11))
-            head.addWidget(label('— posted exactly as written, instead of the main caption', muted=True, size=10), 1)
-            count = label(f'{len(self.overrides[plat])} chars', muted=True, size=10); count.setFont(QFont('Consolas', 8)); head.addWidget(count)
-            head.addWidget(push('', 'icon', 'x', '@text_sub', lambda _=False, p=plat: self.remove_override(p), f'Remove the separate {store.LABELS[plat]} caption', 12))
-            col.addLayout(head)
-            editor = QPlainTextEdit(self.overrides[plat]); head.insertWidget(head.count() - 1, self.emoji_for(lambda e=editor: e)); editor.setProperty('social', True); editor.setFixedHeight(70)
-            editor.setPlaceholderText(f'What to post on {store.LABELS[plat]}…'); editor.setAccessibleName(f'{store.LABELS[plat]} caption')
-            editor.textChanged.connect(lambda p=plat, e=editor, c=count: self.override_changed(p, e, c))
-            col.addWidget(editor); box.addWidget(card)
-        missing = [p for p in platforms if p not in self.overrides]
-        if missing:
-            row = QHBoxLayout(); row.setSpacing(6)
-            row.addWidget(label('Separate caption for', muted=True, size=10))
-            for plat in missing:
-                add = push(store.LABELS[plat], 'mini', 'plus', '@text_sub', lambda _=False, p=plat: self.add_override(p),
-                           f'Give {store.LABELS[plat]} its own caption box. The other socials keep the main caption.', 10)
-                row.addWidget(add)
-            row.addStretch(1); box.addLayout(row)
-        self.content_layout.addLayout(box)
+    def text_tab(self, plat) -> QFrame:
+        name = 'Main Text' if plat == 'main' else store.LABELS[plat]
+        tab = ClickFrame(lambda: self.open_tab(plat)); tab.setAccessibleName(f'{name} text')
+        row = QHBoxLayout(tab); row.setContentsMargins(9, 5, 9, 5); row.setSpacing(6)
+        if plat != 'main':
+            row.addWidget(Glyph(plat, 14))
+        row.addWidget(label(name, name='strong', size=11))
+        tab.count = label('', muted=True, size=10); tab.count.setVisible(plat != 'main'); row.addWidget(tab.count)
+        self.tabs[plat] = tab; return tab
 
     def emoji_for(self, editor) -> QPushButton:
         button = push('', 'icon', 'smile', '@text_sub', tooltip='Insert emoji', icon_size=15); button.setAccessibleName('Insert emoji')
@@ -1360,16 +1409,43 @@ class PublishDialog(QDialog):
             if corner is not None:
                 corner.move(tile.width() - 22, 6); corner.raise_()
 
-    def update_caption_meta(self, selected=None):
-        from .social_publish import strip_hashtags_for_x
-        selected = selected if selected is not None else self.selected_accounts()
-        platforms = {a['platform'] for a in selected}
-        if hasattr(self, 'chars'):
-            self.chars.setText(f'{len(self.caption_text)} chars')
-            restyle(self.chars, tone='warning' if len(self.caption_text) > 100 and 'youtube' in platforms else '')
-            stripped = strip_hashtags_for_x(self.caption_text)
-            self.x_note.setText(f'X post (hashtags auto-stripped): “{stripped[:48]}{"…" if len(stripped) > 48 else ""}”')
-            self.x_note.setVisible('x' in platforms and 'x' not in self.overrides)
+    def update_texts(self, selected=None):
+        """Counters, notes and the post buttons after every keystroke, without rebuilding the window."""
+        selected = self.selected_accounts() if selected is None else selected
+        platforms = self.chosen_platforms(selected); target = self.editing(selected); over = self.too_long(selected); long = {row[0] for row in over}
+        for plat, tab in self.tabs.items():
+            state = ('open_over' if plat in long else 'open') if plat == target else 'over' if plat in long else 'idle'
+            if tab.property('tab') != state:
+                restyle(tab, tab=state)
+            if plat != 'main':
+                used, most = self.usage(plat, selected); tab.count.setText(f'{used:,}/{most:,}'); restyle(tab.count, tone='danger' if plat in long else '')
+                tab.setToolTip(f"{store.LABELS[plat]}: {used:,} of {most:,} characters. {'Has its own text.' if self.overrides.get(plat, '').strip() else 'Uses the main text.'}")
+        shown = platforms[0] if len(platforms) == 1 else ''  # with tabs, each tab shows its own count
+        self.chars.setVisible(bool(shown))
+        if shown:
+            used, most = self.usage(shown, selected); self.chars.setText(f'{used:,} / {most:,}'); restyle(self.chars, tone='danger' if shown in long else '')
+        self.text_note.setText(self.text_hint(target, platforms)); self.main_button.setVisible(target in self.overrides)
+        self.over_box.setVisible(bool(over))
+        if over:
+            from .social_text import fit_youtube
+            self.over_label.setText('\n'.join(self.over_text(*row) for row in over)); self.over_first = over[0][0]
+            self.fit_button.setVisible('youtube' in long and bool(fit_youtube(self.text_for('youtube'))))
+            self.edit_button.setText(f'Edit {store.LABELS[self.over_first]} Text'); self.edit_button.setVisible(len(platforms) > 1 and target != self.over_first)
+        problem = ' '.join(self.over_text(*row) for row in over)
+        for button, tip in getattr(self, 'post_buttons', []):
+            button.setEnabled(bool(selected) and not over); button.setToolTip(problem or tip)
+
+    def text_hint(self, target, platforms) -> str:
+        youtube = 'The first line and the hashtags are the YouTube title. Extra lines go in its description.'
+        x = 'X posts this without the hashtags.'
+        if target == 'main':
+            if len(platforms) == 1:
+                return youtube if platforms == ['youtube'] else x if platforms == ['x'] else ''
+            return ('Every social uses this text until you edit it in its own tab. ' if platforms else '') + (youtube if 'youtube' in platforms or not platforms else '')
+        name = store.LABELS[target]
+        if target in self.overrides:
+            return f'Only {name} gets this text, exactly as written.' if self.overrides[target].strip() else f'Empty, so {name} gets the main text.'
+        return f"Follows the main text{' without its hashtags' if target == 'x' else ''}. Type here to change it for {name} only."
 
     def error_box(self) -> QFrame:
         box = frame(notice='danger'); br = QHBoxLayout(box); br.setContentsMargins(10, 6, 10, 6)
@@ -1472,17 +1548,22 @@ class PublishDialog(QDialog):
         selected = self.selected_accounts(data); linked_any = bool(store.linked(data))
         self.foot.addWidget(push('Done' if self.step == 'publishing' else 'Cancel', 'outline', callback=self.reject))
         self.foot.addStretch(1)
+        over = ' '.join(self.over_text(*row) for row in self.too_long(selected))
         reason = ('Connect at least one social account first' if not linked_any else
-                  'Select at least one connected social account' if not selected else '')
+                  'Select at least one connected social account' if not selected else over)
+        self.post_buttons = []
         if self.step == 'compose':
             schedule = push('Schedule Post', 'soft', 'calendar', '@text_main', self.go_schedule, reason or 'Pick a date & time to schedule this clip')
-            schedule.setEnabled(bool(selected)); self.foot.addWidget(schedule)
+            schedule.setEnabled(bool(selected) and not over); self.foot.addWidget(schedule)
             post = push(f'Post Now ({len(selected)})', 'accent', 'send', '@accent_text', self.post_now, reason or 'Publish clip to selected accounts now')
-            post.setEnabled(bool(selected)); self.foot.addWidget(post)
+            post.setEnabled(bool(selected) and not over); self.foot.addWidget(post)
+            self.post_buttons = [(schedule, schedule.toolTip() if not over else 'Pick a date & time to schedule this clip'), (post, post.toolTip() if not over else 'Publish clip to selected accounts now')]
         elif self.step == 'schedule':
             busy = getattr(self, 'saving', False)
             confirm = push(f'Schedule for {self.sched_date} at {self.sched_time}', 'accent', 'calendar', '@accent_text', self.confirm_schedule)
-            confirm.setEnabled(bool(selected) and not busy and not slot_in_past(self.sched_date, self.sched_time))
+            confirm.setEnabled(bool(selected) and not over and not busy and not slot_in_past(self.sched_date, self.sched_time))
+            if over:
+                confirm.setToolTip(over)
             if busy:
                 confirm.setText('Scheduling…')
             self.foot.addWidget(confirm)

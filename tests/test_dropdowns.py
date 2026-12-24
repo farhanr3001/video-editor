@@ -83,9 +83,8 @@ class OpenLists(unittest.TestCase):
     def test_window_lists_open_clear_of_their_box(self):
         from kinetic_cut.settings_dialog import SettingsDialog
         from kinetic_cut.downloader_dialog import MediaDownloaderDialog
-        from kinetic_cut.ui import ExportDialog
         total = 0
-        for make in (SettingsDialog, MediaDownloaderDialog, ExportDialog):
+        for make in (SettingsDialog, MediaDownloaderDialog):
             try: dialog = make(self.w)
             except TypeError: continue
             dialog.show(); self.app.processEvents()

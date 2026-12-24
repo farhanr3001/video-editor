@@ -11,6 +11,7 @@ from concurrent.futures import ThreadPoolExecutor
 from PySide6.QtCore import QRect, QRectF, QTimer, QUrl
 from PySide6.QtGui import QImage,QPainter,QColor
 from .quick_surface import Surface, enabled
+from .zoom_layer import COLOUR as ZOOM_COLOUR, is_layer, label as zoom_label
 
 
 def attach(timeline):
@@ -223,7 +224,7 @@ class GpuTimeline(Surface):
             obj=self._node(key);obj.setVisible(True);obj.setZ(ordinal)
             audio=item.track in p.audio_tracks
             offline=unavailable(media,item)
-            name=(label(media,item) if offline else 'Graphic · '+(item.graphic_type or 'Shape') if item.role=='graphic' else item.title_text if item.role=='title' else media.name if media else 'Offline')
+            name=(label(media,item) if offline else zoom_label(item) if is_layer(item) else 'Graphic · '+(item.graphic_type or 'Shape') if item.role=='graphic' else item.title_text if item.role=='title' else media.name if media else 'Offline')
             thumbnail=''
             if media and not audio and not offline:
                 path=media.path if media.kind=='image' else media.thumbnail
@@ -233,11 +234,11 @@ class GpuTimeline(Surface):
             properties=dict(startTime=item.start,duration=item.duration,selected=item.id in t.selected_ids and not t.read_only,
                 audio=audio,hovered=item.id==t.hover_id,ghost=ghost,label=name,thumbnail=thumbnail,textItem=item.role=='title',
                 thumbnailAspect=(media.width/media.height if media and media.height else 16/9),waveform=wave,waveCount=float(count),waveResolution=resolution,
-                sourceIn=item.in_point,sourceSpeed=item.speed,gain=10**(item.gain_db/20),fadeIn=item.fade_in,fadeOut=item.fade_out,
-                retime=item.id in t.retime_ids,linked=bool(group and link_counts.get(group,0)>1),hasEffects=bool(item.effects),
+                sourceIn=item.in_point,sourceSpeed=item.speed,gain=10**(item.gain_db/20),noFade=is_layer(item),fadeIn=item.fade_in,fadeOut=item.fade_out,
+                retime=item.id in t.retime_ids,linked=bool(group and link_counts.get(group,0)>1),hasEffects=bool(item.effects) and not is_layer(item),
                 effectLabel='+ '+t.effect_hover[0] if t.effect_hover and t.effect_hover[1]==item.id else '',
                 laneY=lane_y-top,laneHeight=lane_height,sectionTop=section_top,sectionBottom=section_bottom)
-            color='#510b0e' if offline else '#326951' if audio else '#6d4a8e' if item.role=='graphic' else '#b9b097' if item.role=='title' else '#3c6c90'
+            color='#510b0e' if offline else '#326951' if audio else ZOOM_COLOUR if is_layer(item) else '#6d4a8e' if item.role=='graphic' else '#b9b097' if item.role=='title' else '#3c6c90'
             properties['color']=color
             self.properties(obj,properties)
             shown.add(key)
@@ -271,7 +272,7 @@ class GpuTimeline(Surface):
         t=self.timeline;p=t.project
         signature=(t.viewport().size(),t.video_scroll.value(),t.audio_scroll.value(),t.subtitle_scroll.value(),
                    repr(t.section_track_heights),t.video_extent if hasattr(t,'video_extent') else 0,t.audio_extent,t.subtitle_extent,
-                   repr(p.track_states),repr(p.track_names),tuple(p.video_tracks),tuple(p.audio_tracks),repr(pal),t.selected_track)
+                   repr(p.track_states),repr(p.track_names),tuple(p.video_tracks),tuple(p.audio_tracks),repr(pal),t.selected_track,t.header_hover,t.header_pressed)
         if signature==getattr(self,'_header_signature',None):return
         self._header_signature=signature
         image=QImage(area.left(),max(1,t.viewport().height()),QImage.Format_ARGB32_Premultiplied)

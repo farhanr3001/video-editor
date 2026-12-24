@@ -857,7 +857,7 @@ class TimelineTransport(QObject):
     def processed_audio(self,item,media):
         from .voice_effects import PROCESSED_NAMES
         effects=[e for e in item.effects if e.get("enabled",True) and e.get("name") in PROCESSED_NAMES]
-        if item.pan==0 and item.pitch_semitones==0 and item.pitch_cents==0 and item.gain_db<=0 and item.speed==1 and not effects:return ""
+        if item.pan==0 and item.ear_left==item.ear_right==100 and item.pitch_semitones==0 and item.pitch_cents==0 and item.gain_db<=0 and item.speed==1 and not effects:return ""
         from .config import CACHE_DIR
         from .ui import Worker
         from .waveforms import source_key
@@ -866,7 +866,7 @@ class TimelineTransport(QObject):
         cached=self._audio_source_signatures.get(media.id)
         if not cached or cached[:2]!=(id(media),source):
             cached=(id(media),source,source_key(source)); self._audio_source_signatures[media.id]=cached
-        signature=repr((cached[2],item.in_point,item.duration,item.speed,item.pan,item.pitch_semitones,item.pitch_cents,max(0,item.gain_db),effects))
+        signature=repr((cached[2],item.in_point,item.duration,item.speed,item.pan,item.ear_left,item.ear_right,item.pitch_semitones,item.pitch_cents,max(0,item.gain_db),effects))
         key=hashlib.sha1(signature.encode()).hexdigest(); target=CACHE_DIR/("audio-preview-"+key+".flac")
         if target.exists():self.remember_audio_preview(item.id,target); return str(target)
         if key in self.audio_pending or key in self.audio_failed or len(self.audio_pending)>=2:return ""

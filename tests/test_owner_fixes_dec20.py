@@ -221,8 +221,11 @@ class RecentlyUsed(Windowed):
         self.assertEqual(self.shown(browser), ['Attach Image', 'Punch Zoom'])
         self.assertEqual(load_settings()['effects_recent'], ['Attach Image', 'Punch Zoom'])
         browser.categories.setCurrentRow(0); self.app.processEvents()          # Another category: no such menu.
-        first = self.shown(browser)[0]
-        self.assertEqual(self.right_click(browser, first), [])
+        from kinetic_cut.visual_fx import VISUAL_FX_SUBSECTIONS
+        zooms = VISUAL_FX_SUBSECTIONS['Zooms']; other = next(name for name in self.shown(browser) if name not in zooms)
+        self.assertEqual(self.right_click(browser, other), [])
+        zoom = next(name for name in self.shown(browser) if name in zooms); added = []; browser.window.add_title_object = added.append
+        self.assertEqual(self.right_click(browser, zoom), ['Add as its own layer']); self.assertEqual(added, [zoom])      # Only a zoom can be its own layer.
 
     def test_attach_image_counts_as_used(self):
         from PIL import Image

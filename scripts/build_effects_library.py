@@ -222,7 +222,7 @@ def run(only=None):
         # never a fake camera animation or a photographic face.
         from kinetic_cut.icons import lucide_icon
         group=L.GROUPS[name];symbol=EFFECT_ICONS.get(name,CATEGORY_STYLE[group][0])
-        if group=='Face Filters':symbol={'Big Eyes':'eye','Big Nose':'move','Big Lips':'speech','Face Twist':'rotate-cw','Custom Face':'sliders-horizontal','Pixel Glasses':'glasses','Aviator Sunglasses':'glasses','Gold Crown':'crown','Lipstick':'brush','Blush':'heart'}.get(name,'smile')
+        if group=='Face Filters':symbol={'Face Swap':'refresh-cw','Big Eyes':'eye','Big Nose':'move','Big Lips':'speech','Face Twist':'rotate-cw','Custom Face':'sliders-horizontal','Pixel Glasses':'glasses','Aviator Sunglasses':'glasses','Gold Crown':'crown','Lipstick':'brush','Blush':'heart'}.get(name,'smile')
         icon_path=target/'samples'/('icon-'+L.asset_key(name)+'.png')
         lucide_icon(symbol,blue,72).pixmap(72,72).save(str(icon_path))
         nodes=[dict(id='symbol',kind='image',source=str(icon_path),x=192,y=91,width=70,height=70),text('label',name,192,160,16)]

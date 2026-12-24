@@ -139,6 +139,8 @@ def prepare_layer_image(self, item, layer_source, target, frame_rect):
         cropped = apply_vision(cropped, item, self.project.media_by_id(item.media_id), item.source_time(self.project.playhead))
         from .face_filters import apply_reference as apply_face      # stills and the compatibility renderer only; live video is the card's face pass
         cropped = apply_face(cropped, item, self.project.media_by_id(item.media_id), item.source_time(self.project.playhead))
+        from .face_swap import apply_reference as apply_swap
+        cropped = apply_swap(cropped, item, self.project.media_by_id(item.media_id), item.source_time(self.project.playhead))
         if tracking:cropped = apply_tracking(cropped, item, media, source_time, effective_crop(item, media, source_time))
         cropped = apply_stack(cropped, item)
         cropped = grade_image(cropped, item.grayscale, item.brightness, item.contrast, item.saturation, item.sharpen)

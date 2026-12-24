@@ -32,6 +32,7 @@ CATEGORIES = (
     ('waveforms', 'Audio waveforms', 'waveforms', {'.npz'}),
     ('compounds', 'Compound previews', 'compounds', {'.mkv'}),
     ('vision-renders', 'Rendered face/effect frames', 'vision-renders', {'.mkv'}),
+    ('face-swap', 'Prepared face swaps', 'face-swap', {'.bin', '.npy', '.json', '.log'}),
     ('projects', 'Project thumbnails', 'projects', {'.png'}),
     ('audio-preview', 'Processed audio previews', None, {'.wav', '.flac'}),
 )

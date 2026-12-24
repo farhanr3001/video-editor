@@ -89,7 +89,8 @@ class RemotePreview(Surface):
             identifier=trans.right_item_id if trans.progress(at)>=.5 and trans.right_item_id else trans.left_item_id or trans.right_item_id
             if identifier:active[trans.track]=p.item_by_id(identifier)
         targets=[];frame=c.composition_rect()
-        for item in active.values():
+        from .zoom_layer import carried
+        for item in carried(p,[i for i in active.values() if i],nearby):
             if not item or item.role in ('title','graphic'):continue
             shown=evaluated(item,at-item.start)
             fx=evaluate_visual_fx(shown,at-item.start,p.settings.width,p.settings.height,p)
@@ -115,7 +116,8 @@ class RemotePreview(Surface):
                 if item and identifier not in ids:items.append(item);ids.add(identifier)
         signature=(id(p),getattr(compounds,'generation',0),p.__dict__.get('_edit_revision',0),tuple(i.id for i in items),tuple(t.id for t in transitions),tuple(cap.id for cap in captions))
         if signature!=self._signature:
-            template=copy.copy(p);template.timeline=items;template.transitions=list(transitions);template.captions=list(captions)
+            from .zoom_layer import carried
+            template=copy.copy(p);items=carried(p,items);template.timeline=items;template.transitions=list(transitions);template.captions=list(captions)
             template.other_timelines=[]
             template.media=[p.media_by_id(identifier) for identifier in {i.media_id for i in items} if p.media_by_id(identifier)]
             self._document=template.to_dict();self._document['path']='';self._signature=signature

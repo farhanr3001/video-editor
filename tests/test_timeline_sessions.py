@@ -26,9 +26,9 @@ class TimelineSessionTests(unittest.TestCase):
         self.w.project.timeline[0].duration=value;self.w.model_changed()
     def test_selectors_initial_create_cancel_and_disabled_single_deliver(self):
         self.assertEqual(self.w.timeline_selector.itemText(0),'Create new timeline…');self.assertEqual(self.w.timeline_selector.currentText(),'Timeline 1');self.assertFalse(self.w.delivery.timeline_selector.isEnabled())
-        with patch('kinetic_cut.timeline_sessions.QInputDialog.getText',return_value=('Ignored',False)):self.w.timeline_selector.setCurrentIndex(0)
+        with patch('kinetic_cut.timeline_sessions.NewTimelineDialog.ask',return_value=None):self.w.timeline_selector.setCurrentIndex(0)
         self.assertEqual(len(self.w.project.timeline_choices()),1);self.assertEqual(self.w.timeline_selector.currentText(),'Timeline 1')
-        with patch('kinetic_cut.timeline_sessions.QInputDialog.getText',return_value=('',True)):self.w.timeline_selector.setCurrentIndex(0)
+        with patch('kinetic_cut.timeline_sessions.NewTimelineDialog.ask',return_value=('',(1080,1920))):self.w.timeline_selector.setCurrentIndex(0)
         self.assertEqual(self.w.timeline_selector.currentText(),'Timeline 2');self.assertTrue(self.w.delivery.timeline_selector.isEnabled());self.assertFalse(self.w.project.timeline)
     def test_each_timeline_keeps_undo_redo_and_does_not_restore_other_timeline_content(self):
         self.edit(4);second=self.nav.create();self.w.project.timeline.append(TimelineItem('two','shared','video_1',0,3));self.w.model_changed();self.edit(2)

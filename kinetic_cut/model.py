@@ -92,6 +92,8 @@ class TimelineItem(IndexedRecord):
     pan: float = 0.0
     pitch_semitones: float = 0.0
     pitch_cents: float = 0.0
+    ear_left: float = 100.0   # How loud each ear is, in percent. An ear turned down hands its sound to the other.
+    ear_right: float = 100.0
     opacity: float = 100.0
     composite_mode: str = "Normal"
     crop_softness: float = 0.0
@@ -267,9 +269,9 @@ class Project(IndexedProject):
         from .project_timelines import choices
         return choices(self)
 
-    def create_timeline(self,name=''):
+    def create_timeline(self,name='',size=None):
         from .project_timelines import create
-        return create(self,name)
+        return create(self,name,size)
 
     def switch_timeline(self,identifier):
         from .project_timelines import switch
@@ -338,6 +340,9 @@ class Project(IndexedProject):
         # owner's fades on the original fragment, bounded by its new length.
         item.fade_in=min(item.fade_in,offset);item.fade_out=min(item.fade_out,offset)
         right.fade_in=right.fade_out=0.
+        if item.effects:
+            from .zoom_timing import split
+            split(item,right,offset)
         self.timeline.append(right)
         # The new right fragment owns the original outgoing edge. Incoming
         # transitions remain attached to the original left fragment.

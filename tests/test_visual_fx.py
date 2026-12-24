@@ -88,6 +88,7 @@ class VisualFXMathEvaluationTests(unittest.TestCase):
         """Punch zoom should scale from 1.0 to 1.30 and shift focal point."""
         effect = default_visual_fx("Punch Zoom")
         effect["duration"] = 0.5
+        effect["zoom_return"] = False
         effect["zoom_start"] = 1.0
         effect["zoom_target"] = 1.40
         effect["center_x"] = 0.25
@@ -153,6 +154,7 @@ class VisualFXMathEvaluationTests(unittest.TestCase):
         item.effects[0]["zoom_start"] = 1.0
         item.effects[0]["zoom_target"] = 1.50
         item.effects[0]["duration"] = 0.5
+        item.effects[0]["zoom_return"] = False
 
         vfx = evaluate_visual_fx(item, 0.5)
         self.assertTrue(vfx.is_active)
@@ -167,6 +169,7 @@ class VisualFXKeyframeSynergyTests(unittest.TestCase):
         item = TimelineItem("clip", "m1", "video_1", 0.0, 4.0, transform=Transform(x=0.5, y=0.5, scale=1.0))
         effect = default_visual_fx("Punch Zoom")
         effect["duration"] = 0.5
+        effect["zoom_return"] = False
         effect["zoom_target"] = 1.40
         item.effects = [effect]
 
@@ -185,8 +188,10 @@ class VisualFXKeyframeSynergyTests(unittest.TestCase):
         # First and last values should match expected zoom progression
         first_scale = item.keyframes["scale"][0]["value"]
         last_scale = item.keyframes["scale"][-1]["value"]
+        peak_scale = max(key["value"] for key in item.keyframes["scale"])
         self.assertAlmostEqual(first_scale, 1.0, places=2)
-        self.assertAlmostEqual(last_scale, 1.40, places=2)
+        self.assertAlmostEqual(peak_scale, 1.40, places=2)
+        self.assertAlmostEqual(last_scale, 1.0, places=2, msg="Back to normal once the zoom is over")
 
     def test_synthetic_keyframes_for_export(self):
         """Export synthetic keyframes generator should create valid keyframe tracks."""
@@ -200,7 +205,8 @@ class VisualFXKeyframeSynergyTests(unittest.TestCase):
         self.assertIn("x", keys)
         self.assertIn("y", keys)
         self.assertGreater(len(keys["scale"]), 5)
-        self.assertAlmostEqual(keys["scale"][-1]["value"], 1.30, places=2)
+        self.assertAlmostEqual(max(key["value"] for key in keys["scale"]), 1.30, places=2)
+        self.assertAlmostEqual(keys["scale"][-1]["value"], 1.0, places=2)
 
 
 class VisualFXUITests(unittest.TestCase):
@@ -236,7 +242,7 @@ class VisualFXUITests(unittest.TestCase):
         self.assertTrue(w.inspector.vfx_shake_panel.isHidden())
 
         # Edit duration and target zoom via inspector
-        w.inspector.vfx_duration.change(1.8, False)
+        w.inspector.zoom_controls.duration.change(1.8, False)
         self.assertAlmostEqual(item.effects[0]["duration"], 1.8)
 
         w.inspector.vfx_zoom_target.change(1.65, False)
@@ -364,13 +370,13 @@ class VisualFXUITests(unittest.TestCase):
 
         # Create a Punch Zoom effect with duration=1.0, zoom_return=True, hold=0.2
         fx = default_visual_fx("Punch Zoom")
-        fx.update(duration=1.0, zoom_start=1.0, zoom_target=1.4, zoom_return=True, zoom_hold_duration=0.2, bounce_amplitude=0.0)
+        fx.update(duration=1.0, zoom_start=1.0, zoom_target=1.4, zoom_return=True, zoom_attack_duration=0.4, zoom_hold_duration=0.2, bounce_amplitude=0.0)
         
         # At t = 0.0: neutral scale
         res_0 = evaluate_single_effect(fx, 0.0, 5.0)
         self.assertAlmostEqual(res_0.delta_scale, 0.0, places=2)
 
-        # Attack phase ends around (1.0 - 0.2) / 2 = 0.4s
+        # Zoomed in at 0.4s
         # At t = 0.45s (during hold): peak scale reached (+0.4)
         res_hold = evaluate_single_effect(fx, 0.45, 5.0)
         self.assertAlmostEqual(res_hold.delta_scale, 0.4, places=2)
@@ -399,7 +405,7 @@ class VisualFXUITests(unittest.TestCase):
         )
         w.set_project(p)
         w.timeline.select_ids({"v1"}, "v1")
-        w.apply_effect("Punch Zoom")
+        w.apply_effect("Pan Left/Right")
 
         # Verify duration spin and high are clamped to 3.0s, NOT 30.0s!
         self.assertAlmostEqual(w.inspector.vfx_duration.high, 3.0, places=2)
@@ -462,7 +468,7 @@ class VisualFXUITests(unittest.TestCase):
         )
         w.set_project(p)
         w.timeline.select_ids({"v1"}, "v1")
-        w.apply_effect("Punch Zoom")
+        w.apply_effect("Pan Left/Right")
 
         item = w.project.item_by_id("v1")
         effect = item.effects[0]
@@ -479,24 +485,21 @@ class VisualFXUITests(unittest.TestCase):
         self.assertAlmostEqual(w.inspector.vfx_start_time.spin.value(), 0.6)
         self.assertAlmostEqual(w.inspector.vfx_duration.spin.value(), 1.8)
 
-        # Test editing property in right panel (e.g. target zoom and zoom return)
-        dialog.on_property_edited("zoom_target", 1.85)
-        dialog.on_property_edited("zoom_return", True)
-        self.assertTrue(dialog.timeline_widget.has_return_clamping)
+        # Test editing property in right panel (e.g. where the pan ends)
+        dialog.on_property_edited("pan_x_end", 0.4)
 
         # Test Apply & Close saves changes to the project item
         dialog.accept()
         saved_item = w.project.item_by_id("v1")
         self.assertAlmostEqual(saved_item.effects[0]["start_time"], 0.6)
         self.assertAlmostEqual(saved_item.effects[0]["duration"], 1.8)
-        self.assertAlmostEqual(saved_item.effects[0]["zoom_target"], 1.85)
-        self.assertTrue(saved_item.effects[0]["zoom_return"])
+        self.assertAlmostEqual(saved_item.effects[0]["pan_x_end"], 0.4)
 
         dialog.done(0)
         w.close()
 
-    def test_vfx_timing_popout_buttons_and_ease_out_location(self):
-        """Popout button must exist on both Start Offset and Duration, and ease out must be in Timing & Easing."""
+    def test_timing_section_is_for_camera_and_shake_only(self):
+        """A zoom shows its own short panel; camera moves and shakes keep Timing with its pop-out window."""
         from kinetic_cut.ui import MainWindow
         w = MainWindow()
         w.resize(1200, 800)
@@ -508,46 +511,18 @@ class VisualFXUITests(unittest.TestCase):
         )
         w.set_project(p)
         w.timeline.select_ids({"v1"}, "v1")
-
-        # 1. Popout buttons exist on both Start Offset and Duration
-        self.assertTrue(hasattr(w.inspector, "vfx_timing_popout_start"))
-        self.assertTrue(hasattr(w.inspector, "vfx_timing_popout"))
-
-        # 2. Select Punch Zoom (zoom-in effect)
         w.apply_effect("Punch Zoom")
-        self.assertTrue(w.inspector.vfx_zoom_return.isVisible())
+        w.inspector.tabs.setCurrentIndex(2)
+        self.assertTrue(w.inspector.zoom_controls.isVisible())
+        self.assertFalse(w.inspector.vfx_timing_form.holder.isVisible())
 
-        # 3. Select Camera Shake (shake effect) -> Return to Normal must be HIDDEN
         w.apply_effect("Camera Shake")
         w.inspector.effect_picker.setCurrentIndex(1)
-        self.assertFalse(w.inspector.vfx_zoom_return.isVisible(), "Return to normal must be hidden for non-zoom-in effects")
+        self.assertFalse(w.inspector.zoom_controls.isVisible())
+        self.assertTrue(w.inspector.vfx_timing_form.holder.isVisible())
+        self.assertTrue(w.inspector.vfx_timing_popout.isVisible())
+        self.assertTrue(w.inspector.vfx_timing_popout_start.isVisible())
 
-        w.close()
-
-    def test_vfx_timing_dialog_preenabled_zoom_return(self):
-        """VFXTimingDialog must instantiate without error when zoom_return is already True."""
-        from kinetic_cut.ui import MainWindow
-        from kinetic_cut.vfx_timing_dialog import VFXTimingDialog
-        w = MainWindow()
-        p = Project(
-            media=[MediaItem("m1", "dummy.mp4", "video", "TestClip", 4.0, 1920, 1080)],
-            timeline=[TimelineItem("v1", "m1", "video_1", 0.0, 4.0, role="video")]
-        )
-        w.set_project(p)
-        w.timeline.select_ids({"v1"}, "v1")
-        w.apply_effect("Punch Zoom")
-
-        item = w.project.item_by_id("v1")
-        effect = item.effects[0]
-        effect["zoom_return"] = True
-        effect["zoom_hold_duration"] = 0.25
-
-        # Instantiating dialog must NOT raise AttributeError: 'VFXTimingDialog' object has no attribute 'timeline_widget'
-        dialog = VFXTimingDialog(w, item, effect)
-        self.assertIsNotNone(dialog.timeline_widget)
-        self.assertTrue(dialog.timeline_widget.has_return_clamping)
-        self.assertTrue(dialog.props_panel.zoom_return_check.isChecked())
-        dialog.done(0)
         w.close()
 
     def test_zoom_attack_duration_curve_evaluation(self):
@@ -584,8 +559,8 @@ class VisualFXUITests(unittest.TestCase):
         tf_end = evaluate_single_effect(effect, 1.05, 5.0)
         self.assertFalse(tf_end.is_active)
 
-    def test_thin_clamper_and_draggable_hold_pill(self):
-        """Ruler clamper must be thin (7px) on bottom line, scrub zone upper ruler unobstructed, and hold pill draggable."""
+    def test_thin_clamper(self):
+        """Ruler clamper must be thin (7px) on bottom line and the upper ruler stays free for scrubbing."""
         from kinetic_cut.ui import MainWindow
         from kinetic_cut.vfx_timing_dialog import VFXTimingDialog
         from PySide6.QtCore import QPointF
@@ -596,15 +571,12 @@ class VisualFXUITests(unittest.TestCase):
         )
         w.set_project(p)
         w.timeline.select_ids({"v1"}, "v1")
-        w.apply_effect("Punch Zoom")
+        w.apply_effect("Pan Left/Right")
 
         item = w.project.item_by_id("v1")
         effect = item.effects[0]
-        effect["zoom_return"] = True
         effect["start_time"] = 0.5
         effect["duration"] = 2.0
-        effect["zoom_hold_duration"] = 0.4
-        effect["zoom_attack_duration"] = 0.3
 
         dialog = VFXTimingDialog(w, item, effect)
         tw = dialog.timeline_widget
@@ -633,23 +605,6 @@ class VisualFXUITests(unittest.TestCase):
         self.assertEqual(tw.drag_mode, "playhead")
         tw.mouseReleaseEvent(DummyEvent(tw.time_to_x(1.5), 10.0))
 
-        # Hold pill rect exists and is at y=21
-        hpill = tw.hold_pill_rect()
-        self.assertTrue(tw.has_return_clamping)
-        self.assertEqual(hpill.y(), 21.0)
-        self.assertGreater(hpill.width(), 10.0)
-
-        # Click on hold pill -> must engage "hold" drag mode
-        tw.mousePressEvent(DummyEvent(hpill.center().x(), hpill.center().y()))
-        self.assertEqual(tw.drag_mode, "hold")
-
-        # Drag hold pill forward by 0.2s
-        drag_start_t = tw.x_to_time(hpill.center().x())
-        new_x = tw.time_to_x(drag_start_t + 0.2)
-        tw.mouseMoveEvent(DummyEvent(new_x, hpill.center().y()))
-        self.assertAlmostEqual(effect["zoom_attack_duration"], 0.5, places=1)
-
-        tw.mouseReleaseEvent(DummyEvent(new_x, hpill.center().y()))
         self.assertIsNone(tw.drag_mode)
 
         dialog.done(0)

@@ -106,7 +106,7 @@ def render_effects(item, source_time=None):
 
 def _vision_conflict(item):
     from .vision_effects import active as vision_active
-    from .face_filters import active as face_active          # a face is tracked in the fixed crop, which Follow Crop moves
+    from .face_filters import on_card as face_active          # a face is tracked in the fixed crop, which Follow Crop moves
     return bool(follow_effect(item) and (vision_active(item) or face_active(item)))
 
 
@@ -230,7 +230,7 @@ def export_error(effect, media, item):
         return ''
     if effect.get('mode') == 'Follow Crop':
         from .vision_effects import active as vision_active
-        from .face_filters import active as face_active
+        from .face_filters import on_card as face_active
         if vision_active(item) or face_active(item):
             return VISION_CONFLICT_ERROR
     if not valid(effect, media) or not validate_analysis(effect.get('analysis', {})):

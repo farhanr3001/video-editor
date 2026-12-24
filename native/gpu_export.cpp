@@ -8271,6 +8271,19 @@ public:
         UINT w,h;hr(convert->GetSize(&w,&h),"Image dimensions");if(!w||!h||w>8192||h>8192)throw std::runtime_error("Still image exceeds GPU export texture budget");
         std::vector<unsigned char> bytes(size_t(w)*h*4);hr(convert->CopyPixels(nullptr,w*4,UINT(bytes.size()),bytes.data()),"Read still pixels");return texture(w,h,bytes.data());
     }
+    // One stored PNG picture (a swapped face) into a texture that is reused while its size stays the same.
+    ComPtr<IWICImagingFactory> patchFactory;
+    void patch(Texture& target,const QByteArray& png){
+        if(!patchFactory)hr(CoCreateInstance(CLSID_WICImagingFactory,nullptr,CLSCTX_INPROC_SERVER,IID_PPV_ARGS(&patchFactory)),"Create face picture decoder");
+        ComPtr<IWICStream> stream;hr(patchFactory->CreateStream(&stream),"Create face picture stream");hr(stream->InitializeFromMemory((BYTE*)png.constData(),DWORD(png.size())),"Open face picture");
+        ComPtr<IWICBitmapDecoder> decoder;hr(patchFactory->CreateDecoderFromStream(stream.Get(),nullptr,WICDecodeMetadataCacheOnDemand,&decoder),"Read face picture");
+        ComPtr<IWICBitmapFrameDecode> frame;hr(decoder->GetFrame(0,&frame),"Read face picture frame");ComPtr<IWICFormatConverter> convert;hr(patchFactory->CreateFormatConverter(&convert),"Create face picture converter");
+        hr(convert->Initialize(frame.Get(),GUID_WICPixelFormat32bppRGBA,WICBitmapDitherTypeNone,nullptr,0,WICBitmapPaletteTypeCustom),"Convert face picture");
+        UINT w,h;hr(convert->GetSize(&w,&h),"Face picture dimensions");if(!w||!h||w>2048||h>2048)throw std::runtime_error("Face picture has an invalid size");
+        std::vector<unsigned char> bytes(size_t(w)*h*4);hr(convert->CopyPixels(nullptr,w*4,UINT(bytes.size()),bytes.data()),"Read face picture pixels");
+        if(!target.image||target.width!=w||target.height!=h)target=texture(w,h);
+        context->UpdateSubresource(target.image.Get(),0,nullptr,bytes.data(),w*4,0);
+    }
 };
 
 using CpuRead=int(*)(const wchar_t*,const wchar_t*,double,unsigned*,unsigned*,const void**);
@@ -8457,6 +8470,7 @@ static int exportJob(const wchar_t* jobPath){
             const bool matte=job["matte"].toBool();Texture packed;if(matte)packed=gpu.texture(width,height*2);
             Encoder encoder(gpu,matte?packed:target,job["output"].toString(),unsigned(val(job,"fps_num",60)),unsigned(val(job,"fps_den",1)),unsigned(val(job,"bitrate",15000000)),job["quality"].toString()=="auto",job["codec"].toString()=="h265");
             std::map<QString,std::unique_ptr<Source>> readers;std::map<QString,Texture> images,unpacked,faceMaps;std::map<QString,std::unique_ptr<QFile>> faceTracks;
+            struct FacePatches{QFile pictures;QByteArray index;qint64 shown=-1;Texture texture;};std::map<QString,std::unique_ptr<FacePatches>> facePatches;
             std::map<QString,std::vector<Texture>> intermediates;
             std::map<QString,std::pair<Texture,Texture>> blurSurfaces;
             std::map<QString,std::pair<Texture,Texture>> keySurfaces;
@@ -8588,6 +8602,24 @@ static int exportJob(const wchar_t* jobPath){
                             gpu.context->UpdateSubresource(faceMaps.at(track).image.Get(),0,nullptr,bytes.constData(),mapWidth*4,0);
                             Texture* art=nullptr;auto artPath=op["art"].toString();
                             if(!artPath.isEmpty()){usedImages.insert(artPath);if(!images.count(artPath))images.emplace(artPath,gpu.still(artPath));art=&images.at(artPath);}
+                            auto patchIndex=op["patch_index"].toString();
+                            if(!patchIndex.isEmpty()){
+                                // Face Swap: this frame's own picture, found through an index of (offset, length) pairs. Repeated frames keep the texture.
+                                if(!facePatches.count(patchIndex)){
+                                    auto made=std::make_unique<FacePatches>();QFile table(patchIndex);made->pictures.setFileName(op["patches"].toString());
+                                    if(!table.open(QIODevice::ReadOnly)||!made->pictures.open(QIODevice::ReadOnly))throw std::runtime_error("Face swap pictures could not be opened");
+                                    made->index=table.readAll();if(made->index.size()<16)throw std::runtime_error("Face swap index is empty");facePatches.emplace(patchIndex,std::move(made));
+                                }
+                                auto& patches=*facePatches.at(patchIndex);qint64 at=std::clamp<qint64>(qint64(n)-qint64(val(layer,"first_frame")),0,patches.index.size()/16-1),pair[2];memcpy(pair,patches.index.constData()+at*16,16);
+                                if(pair[0]>=0){
+                                    if(pair[0]!=patches.shown){
+                                        if(pair[1]<=0||pair[1]>64*1024*1024||!patches.pictures.seek(pair[0]))throw std::runtime_error("Face swap picture could not be read");
+                                        auto png=patches.pictures.read(pair[1]);if(png.size()!=pair[1])throw std::runtime_error("Face swap picture is incomplete");
+                                        gpu.patch(patches.texture,png);patches.shown=pair[0];
+                                    }
+                                    art=&patches.texture;
+                                }
+                            }
                             const char* fields[]={"w0","w1","w2","rect"};float* output[]={p.row0,p.row1,p.row2,p.grade};
                             for(int r=0;r<4;r++)for(int c=0;c<4;c++)output[r][c]=float(op[fields[r]].toArray()[c].toDouble());
                             p.direction[0]=float(val(op,"amount",1));p.direction[1]=art?1.f:0.f;p.direction[2]=float(val(op,"opacity",1));p.direction[3]=float(val(op,"blend"));

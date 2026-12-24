@@ -88,7 +88,8 @@ class GestureTests(unittest.TestCase):
         start=t.visible_item_rect(t.project.timeline[0]).center().toPoint(); end=QPoint(start.x()+30,t.viewport().height()-1); self.drag(start,end)
         for _ in range(60):t.clip_scroll.tick()
         self.assertEqual(t.audio_scroll.value(),t.audio_scroll.maximum()); self.assertEqual(t.video_scroll.value(),0)
-        self.assertTrue(all(i.track in t.project.audio_tracks for i in t.move_preview)); t.cancel_drag()
+        self.assertTrue(t.move_preview); self.assertEqual({i.track for i in t.move_preview},{'__new_audio'})      # Held under the lowest lane: a new one, as above the top video lane.
+        lanes=list(t.project.audio_tracks); t.cancel_drag(); self.assertEqual(t.project.audio_tracks,lanes); self.assertEqual(t.provisional_track,'')
     def test_caption_drag_scrolls_only_subtitle_section(self):
         t=self.t; t.subtitle_extent=30; t._range(); start=t.visible_caption_rect(t.project.captions[0]).center().toPoint(); end=QPoint(start.x()+30,round(t._sections()['video'].center().y()))
         self.drag(start,end)

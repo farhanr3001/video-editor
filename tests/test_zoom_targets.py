@@ -56,7 +56,7 @@ class EvenScaling(unittest.TestCase):
         effect.update(zoom_target=2., zoom_target_y=1.5, zoom_linked=False, effect_duration=1., hold_duration=10., return_duration=1.)
         self.assertEqual(zoom_targets(effect), (2., 1.5))
         project, item = clip(effect)
-        fx = evaluate_visual_fx(item, 2., 1080, 1920, project)
+        fx = evaluate_visual_fx(item, .5, 1080, 1920, project)          # During the hold.
         shown = Transform(**vars(item.transform)); apply_visual_fx_to_transform(shown, fx)
         self.assertAlmostEqual(shown.scale, 2., places=3)
         self.assertAlmostEqual(shown.effective_scale_y, 1.5, places=3)
@@ -236,6 +236,7 @@ class InTheRealViewer(unittest.TestCase):
 
     def test_zoom_rows_are_readable_in_every_theme_and_size(self):
         inspector = self.w.inspector
+        inspector.vfx_zoom_form.holder.toggle.setChecked(True)          # These live under More.
         for theme in ('default', 'final_cut_obsidian', 'ableton_gray'):
             self.w.apply_theme(theme, save=False); self.app.processEvents()
             for box in (inspector.vfx_zoom_target, inspector.vfx_zoom_target_y, inspector.vfx_center_x, inspector.vfx_center_y, inspector.vfx_zoom_link):

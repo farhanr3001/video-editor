@@ -17,6 +17,7 @@ from .quick_surface import Surface, enabled
 from .native_engine import LatestRequest
 from .creative_effects import NAMES as CREATIVE_NAMES, descriptor, clock as creative_clock
 from .colour_grade import publish as publish_grade
+from .effects import MATRICES,color_matrix
 
 
 def sampling_size(source_width,source_height,viewport_width,viewport_height,dpr=1.,view_zoom=1.):
@@ -35,11 +36,10 @@ def sampling_size(source_width,source_height,viewport_width,viewport_height,dpr=
 
 def shader_supported(item):
     if item.role in ('title','graphic') or item.crop_softness:return False
-    if abs(item.contrast-1)>.001 and not item.colour_grade:return False
     if item.composite_mode!='Normal':return False
     effects=[e for e in item.effects if e.get('enabled',True)]
-    from .face_filters import NAMES as FACE_NAMES    # tracked face filters are one more shader pass on the clip's own texture
-    return all(e.get('name')=='Gaussian Blur' or e.get('category')=='Visual FX' or e.get('name')=='Attach Image' or e.get('name') in CREATIVE_NAMES or e.get('name') in FACE_NAMES for e in effects) and sum(e.get('name')=='Gaussian Blur' for e in effects)<=1
+    from .face_filters import NAMES as FACE_NAMES,SWAP as FACE_SWAP    # tracked face filters are one more shader pass on the clip's own texture
+    return all(e.get('name') in MATRICES or e.get('name')=='Gaussian Blur' or e.get('category')=='Visual FX' or e.get('name')=='Attach Image' or e.get('name') in CREATIVE_NAMES or e.get('name') in FACE_NAMES or e.get('name')==FACE_SWAP for e in effects) and sum(e.get('name')=='Gaussian Blur' for e in effects)<=1
 
 def legacy_transition(transition):
     """One of the 25 original transitions, which work inside the clips' own rectangle."""
@@ -210,8 +210,8 @@ class GpuPreview(Surface):
         return self.layers[key]
     def _place(self,key,texture,target,matrix=None,crop=None,item=None,alpha=1.,blur=(0.,0.,1.,1.),z=0):
         from . import face_filters
-        faces=face_filters.active(item) if item else []
-        creative=bool(item and (faces or any(e.get('name') in CREATIVE_NAMES for e in item.effects)))
+        faces=face_filters.on_card(item) if item else []
+        creative=bool(item and (faces or any(e.get('name') in CREATIVE_NAMES or e.get('name') in MATRICES for e in item.effects)))
         layer=self._layer(key,creative);layer.setVisible(True);layer.setZ(z)
         if creative:
             before=[];after=[];passed=False
@@ -220,6 +220,22 @@ class GpuPreview(Surface):
                 if effect.get('name')=='Gaussian Blur':passed=True
                 if effect.get('name') in CREATIVE_NAMES:
                     data=descriptor(effect,item);data['time']=creative_clock(effect,item,self.canvas.project.playhead)
+                    (after if passed else before).append(data)
+                elif effect.get('name') in MATRICES:
+                    # Warm, Cool, Sepia, Channel Swap: one small pass on the card, the exporter's matrixPixel.
+                    rows=[[*row,0.] for row in color_matrix(effect)]
+                    (after if passed else before).append(dict(shader='../shaders/matrix.frag.qsb',f0=rows[0],f1=rows[1],f2=rows[2],
+                        p1=[0,0,0,1],p2=[0,0,0,0],colorA=[1,1,1,1],colorB=[1,1,1,1],mode=0,time=0))
+                elif effect.get('name')==face_filters.SWAP:
+                    # The prepared face, laid over the original video. Not prepared yet: the clip shows its own face.
+                    from . import face_swap
+                    project=self.canvas.project;analysis=face_swap.prepared_now(effect,item,project.media_by_id(item.media_id))
+                    if not analysis:face_filters.ask_for_tracking(item.id);continue
+                    pictures=face_swap.images_at(analysis,item.source_time(project.playhead))
+                    if not pictures:continue
+                    data=face_swap.descriptor(effect,item);slot=f'{key}:{len(before)+len(after)}'
+                    data['faceMap']=self._texture('facemap:'+slot,pictures[0],plain=True);data['faceArt']=self._texture('faceswap:'+slot,pictures[1])
+                    data.update(p1=[0,0,0,1],p2=[0,0,0,0],colorA=[1,1,1,1],colorB=[1,1,1,1],mode=0,time=0)
                     (after if passed else before).append(data)
                 elif effect.get('name') in face_filters.NAMES:
                     # Until the face has been tracked the clip simply shows unfiltered: no other route, so no flicker.
@@ -287,6 +303,7 @@ class GpuPreview(Surface):
         tracks=['__whole__'] if whole else p.video_tracks
         from .keyframes import evaluated
         from .visual_fx import evaluate_visual_fx,apply_visual_fx_to_transform
+        from .zoom_layer import carried
         from .missing_media import unavailable
         from .native_animation import required as native_required
         legacy=[i for i in items if i.role=='title' and not native_required(i) and not i.muted
@@ -315,7 +332,7 @@ class GpuPreview(Surface):
         for original in render_originals.values():
             if original is None or original.role in ('title','graphic'):continue
             elapsed=min(max(0,at-original.start),max(0,original.duration-1/p.settings.fps)) if original.id not in {i.id for i in active.values()} else at-original.start
-            shown_item=evaluated(original,elapsed)
+            shown_item=evaluated(carried(p,[original],items)[0],elapsed)
             fx=evaluate_visual_fx(shown_item,elapsed,p.settings.width,p.settings.height,p)
             if fx.is_active:
                 shown_item=copy.copy(shown_item);shown_item.transform=copy.copy(shown_item.transform);apply_visual_fx_to_transform(shown_item.transform,fx)

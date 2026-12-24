@@ -570,17 +570,72 @@ class WindowTests(Vault):
         self.assertEqual(store.load()['recent_emoji'], ['🔥', '😂'])
         self.assertIn('🐐', search('goat')); self.assertEqual(search('zzzz'), [])
 
-    def test_separate_caption_box_is_sent_only_for_its_platform(self):
-        a = self.link('youtube', 'c1', 'Willy'); x = self.link('x', 'u1', 'Tri')
-        dialog = self.ui.PublishDialog(self.controller, 'C:/missing/a.mp4', {'name': 'Clip', 'duration': 0, 'width': 1080, 'height': 1920})
-        self.assertIn('Separate caption for', self.texts(dialog))
-        dialog.add_override('x')
-        self.assertEqual(dialog.overrides['x'], 'Clip')  # starts from the main text without hashtags
-        self.assertIn('X caption', self.texts(dialog))
-        dialog.overrides['x'] = 'Just for X'
-        dialog.post_now()
-        worker = self.window.started[-1]
-        self.assertEqual(worker.kwargs['captions'], {'x': 'Just for X'})
+    def post_window(self, name='Clip'):
+        return self.ui.PublishDialog(self.controller, 'C:/missing/a.mp4', {'name': name, 'duration': 0, 'width': 1080, 'height': 1920})
+
+    def buttons(self, dialog): return [b.isEnabled() for b, _ in dialog.post_buttons]
+
+    def test_a_social_edited_in_its_tab_stops_following_the_main_text(self):
+        store.update(lambda d: d.update(hashtags=['#xqc'], hashtags_saved=True))
+        self.link('youtube', 'c1', 'Willy'); self.link('x', 'u1', 'Tri'); dialog = self.post_window()
+        self.assertEqual(list(dialog.tabs), ['main', 'youtube', 'x'])
+        dialog.open_tab('x'); self.assertEqual(dialog.caption.toPlainText(), 'Clip'); self.assertEqual(dialog.overrides, {})  # follows, without hashtags
+        self.assertTrue(dialog.main_button.isHidden()); dialog.caption.setPlainText('Just for X'); self.assertFalse(dialog.main_button.isHidden())
+        dialog.open_tab('main'); dialog.caption.setPlainText('New headline'); self.assertEqual((dialog.text_for('youtube'), dialog.text_for('x')), ('New headline', 'Just for X'))
+        dialog.post_now(); worker = self.window.started[-1]
+        self.assertEqual((worker.args[2], worker.kwargs['captions']), ('New headline', {'x': 'Just for X'}))
+
+    def test_own_text_can_follow_the_main_text_again_and_one_social_has_no_tabs(self):
+        yt = self.link('youtube', 'c1', 'Willy'); self.link('x', 'u1', 'Tri'); dialog = self.post_window()
+        dialog.open_tab('youtube'); dialog.caption.setPlainText('Own'); dialog.toggle_platform('x')
+        self.assertEqual((dialog.tabs, dialog.caption.toPlainText(), dialog.chars.text()), ({}, 'Own', '3 / 100'))
+        dialog.main_button.click(); self.assertEqual((dialog.overrides, dialog.caption.toPlainText()), ({}, dialog.caption_text))
+
+    def test_youtube_title_over_100_blocks_posting_and_scheduling(self):
+        store.update(lambda d: d.update(hashtags=[], hashtags_saved=True)); self.link('youtube', 'c1', 'Willy'); dialog = self.post_window()
+        dialog.caption.setPlainText('a' * 100); self.assertEqual((self.buttons(dialog), dialog.over_box.isHidden()), ([True, True], True))
+        dialog.caption.setPlainText('a' * 101); self.assertEqual((self.buttons(dialog), dialog.chars.text()), ([False, False], '101 / 100'))
+        self.assertIn('YouTube: 1 over the 100-character title limit', dialog.over_label.text()); self.assertTrue(dialog.fit_button.isHidden())
+        dialog.post_now(); dialog.go_schedule(); self.assertEqual((dialog.step, self.window.started), ('compose', []))
+        dialog.step = 'schedule'; dialog.sched_date = (dt.date.today() + dt.timedelta(days=2)).isoformat(); dialog.confirm_schedule(); self.assertEqual(self.window.started, [])
+        dialog.step = 'compose'; dialog.render(); dialog.caption.setPlainText('Short\n' + 'more ' * 60); self.assertEqual(self.buttons(dialog), [True, True])  # extra lines are the description
+        dialog.caption.setPlainText('b' * 90 + ' #one #twotwotwo'); self.assertFalse(dialog.fit_button.isHidden()); dialog.fit_button.click()
+        self.assertEqual((dialog.caption.toPlainText(), self.buttons(dialog)), ('b' * 90 + ' #one', [True, True]))
+
+    def test_only_the_social_that_is_over_needs_its_own_text(self):
+        store.update(lambda d: d.update(hashtags=[], hashtags_saved=True)); self.link('youtube', 'c1', 'Willy'); self.link('tiktok', 't1', 'Tok'); dialog = self.post_window()
+        dialog.caption.setPlainText('a' * 150); self.assertEqual([dialog.tabs[p].property('tab') for p in ('main', 'youtube', 'tiktok')], ['open', 'over', 'idle'])
+        self.assertEqual(dialog.tabs['youtube'].count.text(), '150/100'); dialog.edit_button.click(); dialog.caption.setPlainText('Short title')
+        self.assertEqual(self.buttons(dialog), [True, True]); self.assertEqual(dialog.text_for('tiktok'), 'a' * 150)
+        dialog.toggle_platform('youtube'); self.assertEqual(self.buttons(dialog), [True, True])
+
+    def test_x_limit_follows_the_plan_and_ignores_main_hashtags(self):
+        store.update(lambda d: d.update(hashtags=[], hashtags_saved=True)); x = self.link('x', 'u1', 'Tri'); dialog = self.post_window()
+        dialog.caption.setPlainText('a' * 280 + ' #xqc #funny'); self.assertEqual((self.buttons(dialog), dialog.chars.text()), ([True, True], '280 / 280'))
+        dialog.caption.setPlainText('a' * 281); self.assertEqual(self.buttons(dialog), [False, False])
+        with patch.object(social_oauth, 'http', lambda method, url, **k: Response(200, {}, b'{"data":{"subscription_type":"PremiumPlus","total_balance":1}}')):
+            self.assertTrue(social_oauth.check_due(store.account(store.load(), x['id']))); social_oauth.check_account(x['id'])
+        dialog.accounts_changed(); self.assertEqual((self.buttons(dialog), dialog.chars.text()), ([True, True], '281 / 25,000'))
+        with patch.object(social_oauth, 'http', side_effect=AssertionError('read again')): social_oauth._x_plan(store.account(store.load(), x['id']), {})  # once a week
+
+    def test_the_plan_is_kept_when_an_account_is_linked(self):
+        self.assertEqual(self.link('x', 'u2', 'Paid', x_plan='PremiumPlus', x_plan_at='2026-12-22T00:00:00+00:00')['x_plan'], 'PremiumPlus')
+
+    def test_text_is_counted_the_way_each_social_counts(self):
+        from kinetic_cut.social_text import length, limit
+        self.assertEqual([length('x', t) for t in ('hey', '😂😂', 'see https://example.com/a/very/long/address', '日本', '👨‍👩‍👧', '❤️')], [3, 4, 27, 4, 2, 2])
+        self.assertEqual((length('youtube', 'Headline\nmore words #tag'), length('youtube', ' '), length('tiktok', '😂')), (13, 0, 2))
+        self.assertEqual([limit(p) for p in ('youtube', 'x', 'tiktok', 'instagram', 'facebook')], [100, 280, 2200, 2200, 2200])
+        self.assertEqual([limit('x', [dict(x_plan=p) for p in plans]) for plans in (['Premium'], ['PremiumPlus', 'None'])], [25000, 280])
+
+    def test_a_long_x_post_is_sent_whole_for_a_paid_account(self):
+        sent = []
+
+        def http(method, url, **kwargs):
+            sent.append((url, kwargs.get('json_body'))); return Response(200, {}, b'{"data":{"id":"1"}}')
+        with tempfile.TemporaryDirectory() as folder, patch.object(social_publish, 'http', http):
+            video = Path(folder) / 'a.mp4'; video.write_bytes(b'x'); social_publish.publish_x('tok', video, 'a' * 900, sleep=lambda _: None, max_length=25000)
+        self.assertEqual(len(sent[-1][1]['text']), 900)
 
     def test_upload_progress_moves_without_rebuilding_the_window(self):
         tt = self.link('tiktok', 't1', 'Tok')

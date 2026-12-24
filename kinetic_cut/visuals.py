@@ -54,15 +54,18 @@ def soften_edges(image,rx,ry):
 
 
 def grade_image(image,grayscale=False,brightness=0.,contrast=1.,saturation=1.,sharpen=0.):
-    """Compact CPU approximation of the export colour pipeline."""
+    """The viewer shader's colours (assets/shaders/layer.frag) for stills and thumbnails."""
     if not grayscale and abs(brightness)<.001 and abs(contrast-1)<.001 and abs(saturation-1)<.001 and sharpen<.001:return image
     converted=image.convertToFormat(QImage.Format_RGBA8888)
     pil=Image.frombytes("RGBA",(converted.width(),converted.height()),bytes(converted.constBits()))
     from PIL import ImageEnhance
-    if grayscale:pil=Image.merge("RGBA",(pil.convert("L"),pil.convert("L"),pil.convert("L"),pil.getchannel("A")))
-    if abs(brightness)>.001:pil=ImageEnhance.Brightness(pil).enhance(max(0,1+brightness))
-    if abs(contrast-1)>.001:pil=ImageEnhance.Contrast(pil).enhance(max(0,contrast))
-    if abs(saturation-1)>.001:pil=ImageEnhance.Color(pil).enhance(max(0,saturation))
+    if grayscale:saturation=0.
+    if abs(brightness)>.001 or abs(contrast-1)>.001 or abs(saturation-1)>.001:
+        light=[((min(1.,max(0.,((16+219*n/255)/255-.5)*contrast+.5+brightness))*255)-16)/219*255 for n in range(256)]
+        y,cb,cr=pil.convert("RGB").convert("YCbCr").split()
+        colour=[min(255,max(0,round(128+(n-128)*saturation))) for n in range(256)]
+        graded=Image.merge("YCbCr",(y.point([min(255,max(0,round(v))) for v in light]),cb.point(colour),cr.point(colour))).convert("RGB")
+        graded.putalpha(pil.getchannel("A")); pil=graded
     if sharpen>.001:pil=ImageEnhance.Sharpness(pil).enhance(1+sharpen*2)
     data=pil.tobytes(); return QImage(data,pil.width,pil.height,QImage.Format_RGBA8888).copy()
 

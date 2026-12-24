@@ -36,6 +36,7 @@ CATALOG = {
 # Browser-only grouping: keep the established Face Filters catalog and effect
 # names intact so saved projects, drag/drop, and automation remain compatible.
 FACE_FILTER_SUBSECTIONS = {
+    "Face swap": ("Face Swap",),
     "Face shape": ("Custom Face", "Big Eyes", "Big Nose", "Big Lips", "Slim Face", "Tiny Face", "Big Head", "Alien", "Face Twist"),
     "Make-up": ("Lipstick", "Blush"),
     "Glasses": ("Pixel Glasses",),

@@ -212,8 +212,9 @@ class PreviewCanvas(QWidget):
             return None
         if not self.project.track_states.get(track,{}).get("visible",True):return None
         t = self.project.playhead
+        from .zoom_layer import is_layer
         return next((i for i in reversed(self.project.runtime_index.playback(t)[0])
-                     if i.track == track and i.start <= t < i.start + i.duration and not i.muted), None)
+                     if i.track == track and i.start <= t < i.start + i.duration and not i.muted and not is_layer(i)), None)
 
     def _visible_items(self) -> list[tuple[TimelineItem, QImage, QRectF]]:
         if not self.project:
@@ -247,7 +248,8 @@ class PreviewCanvas(QWidget):
                 visible.append((item,QImage(),self._graphic_rect(item,frame_rect)))
                 continue
             from .keyframes import evaluated
-            item=evaluated(item,self.project.playhead-item.start)
+            from .zoom_layer import under
+            item=evaluated(under(self.project,item),self.project.playhead-item.start)
             from .visual_fx import evaluate_visual_fx, apply_visual_fx_to_transform
             vfx=evaluate_visual_fx(item,self.project.playhead-item.start,self.project.settings.width,self.project.settings.height,self.project)
             if vfx.is_active:
@@ -785,7 +787,8 @@ class PreviewCanvas(QWidget):
                     if bounds and item.role=='graphic' and item.id==self.selected_item_id and not item.keyframes:overlay=(item,self._graphic_rect(item,frame_rect))
                     continue
                 from .keyframes import evaluated
-                item = evaluated(item, self.project.playhead - item.start)
+                from .zoom_layer import under
+                item = evaluated(under(self.project, item), self.project.playhead - item.start)
                 from .visual_fx import evaluate_visual_fx, apply_visual_fx_to_transform
                 vfx = evaluate_visual_fx(item, self.project.playhead - item.start, self.project.settings.width, self.project.settings.height, self.project)
                 if vfx.is_active:

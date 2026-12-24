@@ -198,7 +198,7 @@ class DeliveryQueueTests(unittest.TestCase):
     def page(self, p, folder):
         from kinetic_cut.workspace import DeliveryPage
         page = SimpleNamespace(jobs=[], window=SimpleNamespace(project=p, flush_text_edit=lambda: None, compounds=SimpleNamespace(root=lambda: p)),
-                               location=SimpleNamespace(text=lambda: folder), resolution=SimpleNamespace(currentData=lambda: None),
+                               location=SimpleNamespace(text=lambda: folder), resolution=SimpleNamespace(currentData=lambda: None, currentIndex=lambda: 0),
                                fps=SimpleNamespace(currentText=lambda: '30'), preset=lambda: 'preset', hardware=SimpleNamespace(currentText=lambda: 'GPU'),
                                burn=SimpleNamespace(isChecked=lambda: False), audio=SimpleNamespace(isChecked=lambda: True), refresh=lambda: None)
         for name in ('timeline_project', 'output_project', 'bind_job', 'queue_timelines'):

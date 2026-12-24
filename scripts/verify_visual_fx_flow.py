@@ -149,7 +149,7 @@ def main():
     assert w.inspector.vfx_shake_panel.isHidden()
 
     # Modify duration and focal point via inspector
-    w.inspector.vfx_duration.change(1.75, False)
+    w.inspector.zoom_controls.duration.change(1.75, False)
     assert abs(item_vid.effects[0]["duration"] - 1.75) < 0.01
 
     w.inspector.vfx_center_x.change(0.35, False)
@@ -199,6 +199,7 @@ def main():
     print("[Check 9] Verifying Inspector duration clamping...")
     w.timeline.select_ids({"clip_vid"}, "clip_vid")
     w.inspector.select("clip_vid")
+    w.inspector.effect_picker.setCurrentIndex(1)  # Heavy Impact: Timing is for camera moves and shakes
     # clip_vid duration is 5.0s
     assert abs(w.inspector.vfx_duration.high - item_vid.duration) < 0.01, f"Expected max {item_vid.duration}, got {w.inspector.vfx_duration.high}"
     assert abs(w.inspector.vfx_duration.spin.maximum() - item_vid.duration) < 0.01
@@ -207,16 +208,16 @@ def main():
     # 10. Verify VFX Timing Dialog and Interactive Ruler Dragger
     print("[Check 10] Verifying VFX Timing Dialog...")
     from kinetic_cut.vfx_timing_dialog import VFXTimingDialog
-    dialog = VFXTimingDialog(w, item_vid, item_vid.effects[0])
+    dialog = VFXTimingDialog(w, item_vid, item_vid.effects[1])
     assert dialog.timeline_widget.clip_duration == item_vid.duration
     dialog.on_range_changed(1.2, 2.5)
-    assert abs(item_vid.effects[0]["start_time"] - 1.2) < 0.01
-    assert abs(item_vid.effects[0]["duration"] - 2.5) < 0.01
+    assert abs(item_vid.effects[1]["start_time"] - 1.2) < 0.01
+    assert abs(item_vid.effects[1]["duration"] - 2.5) < 0.01
     assert abs(w.inspector.vfx_start_time.spin.value() - 1.2) < 0.01
     assert abs(w.inspector.vfx_duration.spin.value() - 2.5) < 0.01
     dialog.reject()
-    assert abs(item_vid.effects[0]["start_time"] - dialog.original_start) < 0.01
-    assert abs(item_vid.effects[0]["duration"] - dialog.original_dur) < 0.01
+    assert abs(item_vid.effects[1]["start_time"] - dialog.original_start) < 0.01
+    assert abs(item_vid.effects[1]["duration"] - dialog.original_dur) < 0.01
     dialog.done(0)
     print("  -> Passed: VFX Timing Dialog live sync and rollback verified.")
 
@@ -260,11 +261,10 @@ def main():
     assert w.inspector.vfx_show_overlay.isChecked() is True
     assert item_vid.effects[0].get("show_timeline_overlay", True) is True
 
-    # Test customizable attack duration
-    w.inspector.edit_effect("zoom_return", True)
-    w.inspector.edit_effect("zoom_hold_duration", 0.3)
-    w.inspector.edit_effect("zoom_attack_duration", 0.4)
-    assert abs(item_vid.effects[0]["zoom_attack_duration"] - 0.4) < 0.01
+    # A longer hold makes the zoom longer
+    before = item_vid.effects[0]["duration"]
+    w.inspector.zoom_controls.hold.change(item_vid.effects[0]["zoom_hold_duration"] + 0.5, False)
+    assert abs(item_vid.effects[0]["duration"] - before - 0.5) < 0.01
 
     # Verify timeline flash overlay
     w.timeline.flash_vfx_overlay("clip_vid")
@@ -272,11 +272,10 @@ def main():
     assert w.timeline._vfx_flash_timer.isActive()
 
     # Verify thin clamper geometry in VFXTimingDialog
-    dialog = VFXTimingDialog(w, item_vid, item_vid.effects[0])
+    dialog = VFXTimingDialog(w, item_vid, item_vid.effects[1])
     tw = dialog.timeline_widget
     assert tw.range_bar_rect().height() == 7.0
     assert tw.range_bar_rect().y() == 26.0
-    assert tw.hold_pill_rect().y() == 21.0
     dialog.done(0)
     print("  -> Passed: Customizable hold, thin bottom clamper, and clip overlay verified.")
 
