@@ -55,9 +55,7 @@ def run(output):
             assert jobs[-1]['state']=='Complete',jobs
             assert target.stat().st_size>1000
             report['render_complete']=True
-            ui=client.value('inspect_ui'); assert any(c['text']=='Connect to Codex' for c in ui['controls'])
-            assert any(c['text']=='Connect to Claude Desktop' for c in ui['controls'])
-            assert any(c['text']=='Copy Claude Code command' for c in ui['controls'])
+            ui=client.value('inspect_ui'); assert any(c['text']=='Copy instructions' for c in ui['controls'])
             # Exercise the actual packaged stdio entry point used by Claude.
             import subprocess
             from .assistant import claude_config

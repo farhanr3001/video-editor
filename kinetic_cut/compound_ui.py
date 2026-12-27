@@ -4,11 +4,13 @@ from pathlib import Path
 from PySide6.QtCore import QTimer
 from PySide6.QtWidgets import QWidget,QHBoxLayout,QPushButton,QLabel,QInputDialog,QMessageBox
 from .model import Project
+from .job_pause import JobToken
 from .compounds import create,content,update_asset,choose_form,audio_path,render_asset,validate,reusing
 
 class CompoundController:
     def __init__(self,w):
         self.w=w; self.stack=[]; self.navigating=False; self.pending=set(); self.failed=set(); self.cancellations={}
+        self.homes={}; self.workers={}  # target -> the timeline it was asked for, and its job
         self.decoded={}; self.generation=0; self._scene=None; self._names={}
         self._seen=set(); self._current={}  # preview file names wanted this session, and now
         # A picture render starts once the editing pauses, so it never competes with it.
@@ -149,6 +151,21 @@ class CompoundController:
             self._scene=(key,scene,tuple(live),project)
         return self._scene[1],self._scene[2]
     PAUSE,PATIENCE=1500,10.
+    HELD=2  # paused previews kept for other timelines; each holds some graphics memory
+    def _hold_other_timelines(self,wanted):
+        """Pause a preview another timeline asked for, resume ours, stop outdated ones."""
+        project=self.w.project; others={(project.created_at,row['id']) for row in project.other_timelines}
+        running=any(target in wanted and not token.paused and not token.is_set() for target,token in self.cancellations.items())
+        for target,token in self.cancellations.items():
+            if token.is_set():continue
+            if target in wanted:
+                if token.paused and not running:token.release('away'); running=True
+            elif self.homes.get(target) in others:token.hold('away')
+            else:token.set()
+        held=[token for target,token in self.cancellations.items() if token.paused and target not in wanted]
+        for token in held[:max(0,len(held)-self.HELD)]:token.set()
+        for target,token in self.cancellations.items():
+            if target in self.workers:self.w.set_worker_paused(self.workers[target],token.paused)
     def _settled(self):
         transport=self.w.transport
         if getattr(transport,'closed',False):return
@@ -164,17 +181,17 @@ class CompoundController:
             return
         try:_,jobs=self.plan(project)
         except ValueError:return
+        used={i.media_id for i in project.timeline}  # the open timeline only
         for media in project.media:
-            if not media.compound:continue
+            if not media.compound or media.id not in used:continue
             if media.has_audio:w.request_waveform(media)
             if Path(media.path).is_file() and not media.path.endswith('-audio.mkv') and (not media.thumbnail or not Path(media.thumbnail).exists()):
                 from .media import make_thumbnail
                 thumb=make_thumbnail(media.path,'video',w.settings.get('ffmpeg','ffmpeg'))
                 if thumb:media.thumbnail=thumb; w.refresh_media()
         wanted={target for _,_,target in jobs}
-        for target,token in self.cancellations.items():
-            if target not in wanted:token.set()
-        if self.pending:return
+        self._hold_other_timelines(wanted)
+        if any(not token.paused for token in self.cancellations.values()):return
         for media,sound,target in sorted(jobs,key=lambda row:not row[1]):
             if is_missing(media):continue
             if target in self.pending or target in self.failed:continue
@@ -182,12 +199,13 @@ class CompoundController:
                 if self._waiting is None or not self._quiet.isActive():self._waiting=time.monotonic()
                 self._quiet.start(self.PAUSE); break
             self.pending.add(target); snapshot=copy.deepcopy(media)
-            token=threading.Event(); self.cancellations[target]=token
+            token=JobToken(); self.cancellations[target]=token; self.homes[target]=(project.created_at,project.active_timeline_id)
             worker=Worker(render_asset,snapshot,w.settings.get('ffmpeg','ffmpeg'),cancel=token,audio_only=sound,gentle=not sound)
             def ready(path,m=snapshot,p=project,sound=sound):
                 self.generation+=1
-                current=p.media_by_id(m.id)
-                if w.project is not p:return
+                # Another visit to the same project counts: the job may have waited meanwhile.
+                current=w.project.media_by_id(m.id)
+                if w.project.created_at!=p.created_at:return
                 if current and current.compound==m.compound:
                     # The same compound now comes from another file: reopen it.
                     for key in list(w.transport.decoders):
@@ -212,9 +230,9 @@ class CompoundController:
                 w.timeline.viewport().update()
                 self.failed.add(t); w.statusBar().showMessage('Compound preparation failed: '+str(error)[-350:],15000)
             def finished(t=target):
-                self.pending.discard(t); self.cancellations.pop(t,None); self.request_caches()
+                self.pending.discard(t); self.cancellations.pop(t,None); self.homes.pop(t,None); self.workers.pop(t,None); self.request_caches()
             worker.signals.result.connect(ready); worker.signals.error.connect(failed)
-            worker.signals.finished.connect(finished); w.start_worker(worker)
+            worker.signals.finished.connect(finished); self.workers[target]=worker; w.start_worker(worker)
             if not sound:w.statusBar().showMessage('Rendering the changes on '+media.name+' · its clips are shown without them until it is ready')
             break
     def retry(self):self.failed.clear(); self.request_caches()

@@ -1308,7 +1308,7 @@ class TimelineWidget(QAbstractScrollArea):
         if not self.project:return
         pos=event.pos(); track=self.track_at(pos); hit=next((i for i in reversed(self.project.timeline) if i.track in self.tracks() and (self.visible_item_rect(i) if hasattr(self,"visible_item_rect") else self.item_rect(i)).contains(pos)),None); menu=QMenu(self)
         if hit and pos.x()>=self.LABEL_WIDTH:
-            split=menu.addAction(lucide_icon("scissors"),"Split Clip"); lift=menu.addAction(lucide_icon("trash-2"),"Lift"); ripple=menu.addAction(lucide_icon("magnet"),"Ripple Delete"); menu.addSeparator(); move=menu.addMenu("Move Clip to Track")
+            split=menu.addAction(lucide_icon("scissors"),"Split Clip"); ripple=menu.addAction(lucide_icon("trash-2"),"Delete"); lift=menu.addAction(lucide_icon("trash-2"),"Delete, Leave Gap"); menu.addSeparator(); move=menu.addMenu("Move Clip to Track")
             destinations=[]
             for destination in (self.project.audio_tracks if hit.track in self.project.audio_tracks else self.project.video_tracks):destinations.append((move.addAction(self._track_label(destination)[0]+"  "+self.project.track_names[destination]),destination))
             chosen=menu.exec(event.globalPos())

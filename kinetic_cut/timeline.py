@@ -1274,6 +1274,8 @@ class TimelineWidget(BaseTimeline):
             if major_tick:
                 second=max(0,round(moment)); p.setPen(QColor(pal.get("timeline_text", "#b7bac1"))); p.drawText(round(x)+4,13,ruler_label(second))
         p.restore()
+        from .preview_parts import paint_line
+        paint_line(p,self,w)
         p.fillRect(QRectF(self.LABEL_WIDTH-2,0,3,self.RULER_HEIGHT+1),QColor(pal.get("timeline_divider", "#0b0c0e")))
 
     def _paint_clip(self,p,item,r,item_clip,pal,link_counts,ghost,dirty,w):
@@ -2352,8 +2354,9 @@ class TimelineWidget(BaseTimeline):
                 menu.addAction('Retry Compound Preview',lambda:self.commandRequested.emit('compound_retry',hit.id))
             if media and media.kind in {'video','image'} and hit.track in self.project.video_tracks and hit.role!='title':
                 action=menu.addAction('Manage Keyframes…',lambda:self.commandRequested.emit('keyframes',hit.id)); action.setEnabled(not self._state(hit.track).get('locked'))
-            for label,cmd in [("Split Clips","split"),("Lift","lift"),("Ripple Delete","ripple")]:
-                menu.addAction(label,lambda c=cmd:self.commandRequested.emit(c,self.selected_id))
+            for label,cmd in [("Split Clips","split"),("Delete","ripple"),("Delete, Leave Gap","lift")]:
+                menu.addAction(label,lambda c=cmd:self.commandRequested.emit(c,self.selected_id)).setToolTip({"ripple":"Removes the clips and closes the space they leave","lift":"Removes the clips and leaves their space empty"}.get(cmd,label))
+            menu.setToolTipsVisible(True)
             menu.addSeparator(); linked=len(items)>1 and self.selected_ids.issubset({i.id for i in self.project.linked_items(items[0])})
             action=menu.addAction("Link Clips"); action.setCheckable(True); action.setChecked(linked)
             action.triggered.connect(lambda:self.link_clips(linked))

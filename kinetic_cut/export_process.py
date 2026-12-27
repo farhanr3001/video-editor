@@ -2,6 +2,7 @@
 import os,time,subprocess,tempfile
 from pathlib import Path
 from .process import popen,run
+from .job_pause import wait_while_paused
 
 
 class ChildJob:
@@ -68,6 +69,7 @@ def _render(command,duration,progress=None,cancel=None,stall_timeout=90):
                         except ValueError:pass
                     if line=='progress=end':ended=True
                 if cancel and cancel.is_set():raise RuntimeError('Export cancelled. Original media and previous output are unchanged.')
+                advanced+=wait_while_paused(process,cancel)
                 if process.poll() is not None:break
                 now=time.monotonic()
                 if now-advanced>stall_timeout:raise RuntimeError(f'Export stopped advancing for {stall_timeout:g} seconds. The encoder was stopped safely. Try CPU encoding.\nLog: {log}')

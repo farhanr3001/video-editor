@@ -32,12 +32,12 @@ class BackgroundTasks(QDialog):
     history_limit = 10
     statuses = {
         'Queued': 'activity', 'Running': 'activity', 'Completed': 'check',
-        'Failed': 'badge-alert', 'Cancelled': 'badge-alert',
+        'Failed': 'badge-alert', 'Cancelled': 'badge-alert', 'Paused': 'pause',
     }
     labels = {
         'waveform': 'Generate audio waveform', 'wave_image': 'Generate audio waveform',
         'extract_frame': 'Extract preview frame', 'video_codec': 'Inspect video codec',
-        'generate_proxy': 'Prepare preview proxy', 'probe': 'Inspect media',
+        'generate_proxy': 'Prepare preview copy', 'probe': 'Inspect media',
         'check': 'Check for updates', 'publish_write': 'Publish media preview',
         'next_job': 'Render video', 'render_asset': 'Render compound clip',
         'index_folders': 'Index watched folders', 'scan': 'Scan projects',
@@ -83,8 +83,14 @@ class BackgroundTasks(QDialog):
     @Slot(float)
     def started(self, timestamp):
         if entry := self.active.get(self.sender()):
-            entry[1] = 'Running'
+            if entry[1] != 'Paused':
+                entry[1] = 'Running'
             entry[2] = timestamp
+            self.refresh()
+
+    def set_paused(self, signals, paused):
+        if entry := self.active.get(signals):
+            entry[1] = 'Paused' if paused else 'Running' if entry[2] is not None else 'Queued'
             self.refresh()
 
     @Slot(str)
@@ -711,6 +717,11 @@ class MediaPanel(QWidget):
                     self._thumbnail_rebuild_scheduled=True
                     QTimer.singleShot(0,self._start_thumbnail_rebuild)
 
+    def forget_queued_thumbnails(self):
+        """Drop pictures queued for a timeline that is no longer open. Items on show in the pool keep theirs."""
+        for path in tuple(self._thumbnail_rebuild_paths):
+            if path not in self._thumbnail_view_indexes:self._thumbnail_rebuild_paths.pop(path,None)
+
     def _start_thumbnail_rebuild(self):
         self._thumbnail_rebuild_scheduled=False
         import shiboken6
@@ -961,7 +972,7 @@ class DeliveryPage:
         self.burn=QCheckBox("Burn subtitles into video"); self.burn.setChecked(True); form.addRow("",self.burn)
         self.audio=QCheckBox("Export audio"); self.audio.setChecked(True); form.addRow("",self.audio)
         self.estimate=QLabel(); self.estimate.setWordWrap(True); self.estimate.setMinimumWidth(0); form.addRow("Estimate",self.estimate); self.settings_scroll=FixedFormScroll(body); root.addWidget(self.settings_scroll,1)
-        self.add=QPushButton("Add to Render Queue"); self.add.clicked.connect(self.add_job); root.addWidget(self.add)
+        self.add=QPushButton("Add to Render Queue"); self.add.clicked.connect(self.add_job); root.addWidget(self.add); self.settings_layout=root
         self.queue=QWidget(); qr=QVBoxLayout(self.queue); queue_head=QHBoxLayout(); queue_head.addWidget(QLabel("Render Queue",objectName="panelTitle")); queue_head.addStretch(1)
         self.clear_list=QPushButton("Clear List"); self.clear_list.setProperty("iconName","trash-2"); self.clear_list.setIcon(lucide_icon("trash-2",None,14)); self.clear_list.setAccessibleName("Clear render queue list")
         self.clear_list.setToolTip("Remove every queued, finished, failed and cancelled item from this list. A clip that is rendering right now keeps going. Rendered files stay on disk.")
@@ -980,6 +991,9 @@ class DeliveryPage:
         for widget in [self.codec,self.resolution,self.fps,self.hardware]:widget.currentTextChanged.connect(self.refresh_estimate)
         self.bitrate.valueChanged.connect(self.refresh_estimate)
         self.quality.currentIndexChanged.connect(self.refresh_estimate)
+    def show_check(self,row):
+        """What Final Check found, just above the button that sends the timeline to render."""
+        self.settings_layout.insertWidget(self.settings_layout.indexOf(self.add),row)
     def activate_project(self,project):
         import uuid
         from .render_history import restore
@@ -1467,7 +1481,7 @@ def set_page(w,page):
     w.update_keyframe_button()
     for action in getattr(w,"editing_actions",[]):action.setEnabled(page==0)
     for name,action in w.shortcut_actions.items():
-        if name in {"export","play_pause","shuttle_back","shuttle_stop","shuttle_forward"}:action.setEnabled(True)
+        if name in {"export","find","final_check","play_pause","shuttle_back","shuttle_stop","shuttle_forward"}:action.setEnabled(True)
         elif name!="save":action.setEnabled(page==0)
     w.review_badge.setVisible(page!=0)
     w.statusBar().showMessage("Deliver · Timeline locked. Scrub the playhead or use Space to preview." if page else "Edit · Timeline editing enabled",5000)
@@ -1478,6 +1492,7 @@ def set_page(w,page):
     if hasattr(w,'timeline_sessions'):w.timeline_sessions.sync()
     update_panels(w)
     if hasattr(w,'timeline_workspace'):w.timeline_workspace.after_page(page)
+    if hasattr(w,'final_check'):w.final_check.page_changed()
 
 
 def update_nav_icons(w, palette: dict = None):

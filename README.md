@@ -79,8 +79,8 @@ repair, version details and support reports.
 Kinetic Cut includes an MCP connection so compatible assistants can work with the
 open editor. You can edit manually, use an assistant, or combine both.
 
-For Claude Desktop, open **AI Assistant → Connect to Claude Desktop**, then fully
-quit and restart Claude Desktop. For Claude Code, use **Copy Claude Code command**.
+For Claude Desktop, open **AI Assistant** and choose **Connect** beside Claude, then fully
+quit and restart Claude Desktop. For Claude Code, use **Copy instructions** and paste them into Claude Code.
 Keep Kinetic Cut open while connected. The installed bridge needs no separate
 Python or Node installation.
 

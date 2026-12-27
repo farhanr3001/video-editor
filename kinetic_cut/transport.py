@@ -723,6 +723,7 @@ class TimelineTransport(QObject):
                 if proxy:
                     quality=self.window.preview_quality
                     media=self.window.project.media_by_id(key[0])
+                    if media:quality.forget_part(media,proxy)
                     for kind,paths in (('seek',quality.seek_ready),('compat',quality.compat_ready),('optimized',quality.ready)):
                         if paths.get(key[0])==proxy:
                             paths.pop(key[0],None)

@@ -31,7 +31,7 @@ class ReservedPortTests(unittest.TestCase):
         Server.refused={}; Server.opened=[]
         self.patches=[patch.object(assistant,'MCPServer',Server),patch.object(assistant,'connection_file',lambda:self.file)]
         for item in self.patches:item.start()
-        self.c=types.SimpleNamespace(server=None,config=dict(token='t'*40,port=65127),error='',notes=[],dispatch=None)
+        self.c=types.SimpleNamespace(server=None,config=dict(token='t'*40,port=65127),error='',notes=[],dispatch=None,client_seen=lambda name:None)
         self.c.note=self.c.notes.append
         self.c.fallback_server=types.MethodType(AssistantConnection.fallback_server,self.c)
     def tearDown(self):

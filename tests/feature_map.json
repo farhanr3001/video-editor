@@ -60,20 +60,20 @@
   "tests": ["test_bins_timeline_caption", "test_downloader_dialog", "test_edit_assistance_ui", "test_media_insert_marks", "test_new_audio_lane", "test_downloader_update", "test_owner_fixes_dec20", "test_missing_media", "test_pool_monitor_polish", "test_pool_removal_ui", "test_preview_bins_drag", "test_proxy_cancellation", "test_thumbnail_files", "test_thumbnail_recovery", "test_watch_folders", "test_workspace_library"]
  },
  "Playback and preview": {
-  "app": ["cut_diagnostics", "cut_preview_diagnostics", "gpu_preview", "gpu_preview_process", "native_engine", "playback_config", "playback_diagnostics", "playback_diagnostics_ui", "preview_compositor", "preview_controls_diagnostics", "preview_process", "preview_quality", "preview_raster", "preview_sampling_diagnostics", "qt_native", "remote_preview", "review_frames", "runtime_index", "transport", "video_worker", "widgets"],
-  "tests": ["test_av1_preview", "test_gpu_interaction_regressions", "test_gpu_preview_process", "test_gpu_surfaces", "test_inspector_indexing", "test_layered_playback", "test_live_scrubbing", "test_native_video_priming", "test_playback_cache", "test_playback_scheduling", "test_preview_bins_drag", "test_preview_center_guide", "test_preview_handle_feedback", "test_preview_sampling", "test_preview_seek_gate", "test_range_edit", "test_renderer_shutdown", "test_runtime_index", "test_viewer_width_fit", "test_worker_preview"]
+  "app": ["cut_diagnostics", "cut_preview_diagnostics", "gpu_preview", "gpu_preview_process", "native_engine", "playback_config", "playback_diagnostics", "playback_diagnostics_ui", "preview_compositor", "preview_controls_diagnostics", "preview_process", "preview_quality", "preview_parts", "job_pause", "preview_raster", "preview_sampling_diagnostics", "qt_native", "remote_preview", "review_frames", "runtime_index", "transport", "video_worker", "widgets"],
+  "tests": ["test_open_timeline_work", "test_av1_preview", "test_gpu_interaction_regressions", "test_gpu_preview_process", "test_gpu_surfaces", "test_inspector_indexing", "test_layered_playback", "test_live_scrubbing", "test_native_video_priming", "test_playback_cache", "test_playback_scheduling", "test_preview_bins_drag", "test_preview_center_guide", "test_preview_handle_feedback", "test_preview_sampling", "test_preview_seek_gate", "test_range_edit", "test_renderer_shutdown", "test_runtime_index", "test_viewer_width_fit", "test_worker_preview"]
  },
  "Export and render": {
   "app": ["export_geometry", "export_overlay_schedule", "export_preview_source", "export_process", "exporter", "gpu_export", "gpu_export_decode", "gpu_export_diagnostics", "gpu_retime", "output_swap", "render_batches", "render_history", "render_queue", "rendergraph", "taskbar"],
   "tests": ["test_effect_export_stream", "test_export_geometry", "test_export_overlay_schedule", "test_export_overlay_stream", "test_export_workflow", "test_gpu_export", "test_gpu_retime", "test_gta_regressions", "test_nle", "test_output_swap", "test_render_history", "test_renderer_shutdown", "test_title_delivery", "test_vision_and_render"]
  },
  "Claude / MCP control": {
-  "app": ["assistant", "assistant_api", "assistant_client", "assistant_diagnostics", "assistant_server", "edit_assistance_diagnostics", "edit_review", "mcp_bridge", "source_analysis", "ui_capture"],
-  "tests": ["test_timeline_copies", "test_assistant", "test_assistant_port", "test_claude_mcp", "test_edit_assistance", "test_edit_assistance_ui", "test_mcp_improvements", "test_source_analysis"]
+  "app": ["ai_logos", "assistant", "assistant_ui", "assistant_api", "assistant_client", "assistant_diagnostics", "assistant_server", "edit_assistance_diagnostics", "edit_review", "mcp_bridge", "source_analysis", "ui_capture"],
+  "tests": ["test_timeline_copies", "test_assistant", "test_assistant_port", "test_assistant_ui", "test_claude_mcp", "test_edit_assistance", "test_edit_assistance_ui", "test_mcp_improvements", "test_source_analysis"]
  },
  "Projects, recovery and history": {
   "app": ["application_repair", "background_persistence", "cache_manager", "close_diagnostics", "close_guard", "model", "project_manager", "project_safety", "project_settings", "project_timelines", "recovery_store", "recovery_ui", "uninstall_data", "verified_download"],
-  "tests": ["test_background_persistence", "test_cache_manager", "test_close_guard", "test_core", "test_crash_recovery_and_tts", "test_file_menu_exit", "test_history_safety", "test_project_raster_jobs", "test_project_timelines", "test_recovery_store", "test_repair_and_channels", "test_state_stress", "test_verified_download"]
+  "tests": ["test_project_identity", "test_background_persistence", "test_cache_manager", "test_close_guard", "test_core", "test_crash_recovery_and_tts", "test_file_menu_exit", "test_history_safety", "test_project_raster_jobs", "test_project_timelines", "test_recovery_store", "test_repair_and_channels", "test_state_stress", "test_verified_download"]
  },
  "App window, themes and settings": {
   "app": ["__init__", "config", "help_ui", "icons", "properties", "settings_dialog", "startup", "startup_window_diagnostics", "theme", "theme_diagnostics", "theme_dialog", "theme_widgets", "title_bar", "ui", "version", "window_audit", "workspace", "workspace_library"],
@@ -90,5 +90,6 @@
  "Socials Linking and posting": {
   "app": ["emoji_picker", "social_analytics", "social_oauth", "social_publish", "social_stats", "social_store", "social_text", "social_ui"],
   "tests": ["test_social_stats", "test_socials", "test_timeline_manager"]
- }
+ },
+ "Final Check and Find Anything": {"app": ["final_check", "final_check_ui", "quick_find"], "tests": ["test_final_check", "test_quick_find"]}
 }

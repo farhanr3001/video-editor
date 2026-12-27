@@ -14,15 +14,15 @@ SHORTCUT_LABELS = {
     "snapping": "Toggle snapping", "retime_controls": "Retime controls",
     "play_pause": "Play / pause", "shuttle_back": "Shuttle back", "shuttle_stop": "Stop",
     "shuttle_forward": "Shuttle forward", "mark_in": "Mark in", "mark_out": "Mark out",
-    "cut": "Split clip", "delete": "Lift", "ripple_delete": "Ripple delete",
+    "cut": "Split clip", "delete": "Delete, leave gap", "ripple_delete": "Delete",
     "vertical_layout": "Vertical layout", "captions": "Generate captions", "remove_silence": "Remove silence",
-    "instant_package": "Instant package",
+    "instant_package": "Instant package", "find": "Find Anything", "final_check": "Final Check",
 }
 SECTIONS = (
     ("File & project", ("import", "save", "export", "undo", "redo")),
     ("Playback", ("play_pause", "shuttle_back", "shuttle_stop", "shuttle_forward", "mark_in", "mark_out")),
-    ("Editing", ("selection_mode", "blade_mode", "gap_mode", "cut", "delete", "ripple_delete", "crop_selected", "snapping", "retime_controls")),
-    ("Tools", ("vertical_layout", "captions", "remove_silence", "instant_package")),
+    ("Editing", ("selection_mode", "blade_mode", "gap_mode", "cut", "ripple_delete", "delete", "crop_selected", "snapping", "retime_controls")),
+    ("Tools", ("find", "final_check", "vertical_layout", "captions", "remove_silence", "instant_package")),
 )
 CUSTOM_MODEL = '__custom_model__'
 MODEL_LABELS = {'tiny.en': 'tiny.en (fastest, least accurate)', 'base.en': 'base.en (default)',
@@ -161,7 +161,7 @@ class SettingsDialog(QDialog):
     def filter(self, text):
         text = text.strip().lower()
         for logical, (row, name, _default) in self.rows.items():
-            row.setVisible(not text or text in name.text().lower() or text in self.keys[logical].value.lower())
+            row.setVisible(not text or text in name.text().lower() or text in logical.replace('_', ' ') or text in self.keys[logical].value.lower())
         for header, logicals in self.headers.values():
             header.setVisible(any(self.rows[l][0].isVisible() or not text for l in logicals) and (not text or any(self.rows[l][0].isVisible() for l in logicals)))
 

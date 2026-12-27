@@ -21,6 +21,22 @@ def document_key(project):
     return json.dumps(data, sort_keys=True, default=str)
 
 
+UNNAMED = {'', 'Untitled Short', 'Untitled Project'}
+
+
+def title(document):
+    """What the project is called on screen: its file, or its own name before the first save."""
+    from pathlib import Path
+    return Path(document.path).stem if document.path else document.name
+
+
+def name_after_file(document, path):
+    """A saved project never keeps calling itself 'Untitled Short'."""
+    from pathlib import Path
+    if document.name.strip() in UNNAMED:
+        document.name = Path(path).stem
+
+
 def mark_saved(window, document=None):
     window._saved_close_key = document_key(document or window.compounds.root())
 
@@ -48,7 +64,7 @@ def confirm_close(window):
     box = QMessageBox(window)
     box.setWindowTitle('Save changes before closing?')
     box.setIcon(QMessageBox.Warning)
-    box.setText(f'Save changes to “{document.name}”?')
+    box.setText(f'Save changes to “{title(document)}”?')
     box.setInformativeText('Your unsaved changes will be lost if you close without saving.')
     box.setStandardButtons(QMessageBox.Save | QMessageBox.Discard | QMessageBox.Cancel)
     box.setDefaultButton(QMessageBox.Save)

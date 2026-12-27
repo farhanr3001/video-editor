@@ -311,6 +311,20 @@ class EffectsBrowser(QWidget):
         saved[self.category()] = self.subsections.currentData() or ''
         self.save_preference('effects_subsections', saved); self.refresh()
 
+    def show_effect(self, name):
+        """Open the effect's own category with it selected and in view. Nothing is applied."""
+        self.search.blockSignals(True); self.search.clear(); self.search.blockSignals(False)
+        group = self.categories.findItems(library.GROUPS[name], Qt.MatchExactly)[0]
+        if self.categories.currentItem() is group: self._configure_subsections(); self.refresh()
+        else: self.categories.setCurrentItem(group)
+        if name not in [n for n, effect in self._entries() if effect]: self.subsections.setCurrentIndex(0)
+        def place():
+            for row in range(self.list.count()):
+                item = self.list.item(row)
+                if item.data(NAME) == name: self.list.setCurrentItem(item); self.list.scrollToItem(item, QAbstractItemView.PositionAtCenter); return
+        self.scroll_restore_timer.stop(); self._restore_scroll(); place(); self.list.setFocus()
+        QTimer.singleShot(90, self, place)          # Again once the panel has its final size.
+
     def toggle_search(self): self.search.toggle()
     def set_grid(self): self.set_view('grid')
     def set_list(self): self.set_view('list')

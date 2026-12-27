@@ -200,8 +200,7 @@ class AssistantLiveTests(unittest.TestCase):
     def test_panel_is_connection_only_and_ui_controls_work(self):
         self.c.show(); self.app.processEvents(); self.assertIn('MCP Connection',self.c.dialog.windowTitle())
         controls=json.loads(self.call('inspect_ui')['content'][0]['text'])['controls']
-        self.assertTrue(any(c['text']=='Connect to Codex' for c in controls))
-        target=next(c['target'] for c in controls if c['text']=='Enable this connection whenever Kinetic Cut opens')
+        target=next(c['target'] for c in controls if c['text']=='Turn on whenever Kinetic Cut opens')
         with patch('kinetic_cut.config.save_settings'):self.call('ui_control',target=target,operation='set',value=True)
         self.assertTrue(self.c.dialog.auto.isChecked())
 
@@ -221,13 +220,7 @@ class AssistantLiveTests(unittest.TestCase):
         self.assertIsNone(self.c.dialog); self.c.last_seen=0
         self.request('ping'); self.assertGreater(self.c.last_seen,0); self.assertTrue(self.c.verified)
 
-    def test_mcp_bridge_and_antigravity_controls(self):
-        self.c.show(); self.app.processEvents()
-        controls = json.loads(self.call('inspect_ui')['content'][0]['text'])['controls']
-        self.assertTrue(any(c['text'] == 'Connect to Antigravity' for c in controls))
-        self.assertTrue(any(c['text'] == 'Connect to Codex' for c in controls))
-        self.assertTrue(any(c['text'] == 'Copy Antigravity JSON' for c in controls))
-
+    def test_mcp_bridge_reports_its_client(self):
         def send_via_pool(payload):
             future = self.pool.submit(lambda: send_mcp_request(self.c.server.url, self.c.config['token'], payload))
             loop = QEventLoop(); timer = QTimer(); timer.timeout.connect(lambda: loop.quit() if future.done() else None); timer.start(5); QTimer.singleShot(14000, loop.quit); loop.exec(); timer.stop()

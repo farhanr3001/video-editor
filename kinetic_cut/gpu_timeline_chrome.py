@@ -9,6 +9,7 @@ from fractions import Fraction
 from types import SimpleNamespace
 from PySide6.QtCore import QRectF, Qt
 from PySide6.QtGui import QImage, QPainter, QFont, QColor, QRegion
+from .preview_parts import paint_line
 
 
 def image_for(timeline,width,height,draw):
@@ -56,6 +57,7 @@ class RulerCache:
         image=cached[1].copy(round((scroll-cached[0])*ratio),0,math.ceil(width*ratio),math.ceil(height*ratio));image.setDevicePixelRatio(ratio)
         painter=QPainter(image)
         try:
+            paint_line(painter,t,width)
             painter.fillRect(QRectF(0,0,t.LABEL_WIDTH+1,t.RULER_HEIGHT+1),QColor(palette.get('timeline_ruler_bg','#26272c')))
             painter.fillRect(QRectF(0,0,t.LABEL_WIDTH-2,t.RULER_HEIGHT),QColor(palette.get('timeline_header_bg','#202126')))
             painter.fillRect(QRectF(t.LABEL_WIDTH-2,0,3,t.RULER_HEIGHT+1),QColor(palette.get('timeline_divider','#0b0c0e')))
@@ -81,7 +83,7 @@ def refresh(surface,palette):
         surface.images.put(name,image);surface.publish(node,'source',f'image://prepared/{name}?v={serial}')
         return node
     width=surface.view.width();height=t.RULER_HEIGHT+1
-    signature=(width,t.pixels_per_second,t.horizontalScrollBar().value(),repr(palette),ratio)
+    signature=(width,t.pixels_per_second,t.horizontalScrollBar().value(),repr(palette),ratio,tuple(getattr(t,'copy_segments',())))
     if signature!=getattr(surface,'_ruler_signature',None):
         surface._ruler_signature=signature
         if not hasattr(surface,'_ruler_cache'):surface._ruler_cache=RulerCache(t)

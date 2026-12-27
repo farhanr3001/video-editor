@@ -6,9 +6,11 @@ colour its own caption (DWM attributes 34-36); older Windows ignores the call an
 
 The main editor window keeps the system bar; every other normal top-level window (dialogs, tool windows,
 pop-up editors) gets the active theme's colours when it is shown and again whenever the theme changes.
+
+A window that draws its own header (SocialDialog) uses OwnBar instead: no Windows bar above it, the header moves it.
 """
 import sys
-from PySide6.QtCore import Qt
+from PySide6.QtCore import QEvent, QObject, QRect, Qt
 from PySide6.QtWidgets import QApplication, QWidget
 
 DWMWA_USE_IMMERSIVE_DARK_MODE = 20
@@ -73,6 +75,64 @@ def window_shown(widget):
         style_title_bar(widget, get_active_theme_palette(theme))
 
 
+def outline(widget, palette):
+    """Rounded corners, shadow and a thin theme-coloured edge for a window without a Windows bar (Windows 11)."""
+    if sys.platform != 'win32' or QApplication.platformName() != 'windows': return
+    import ctypes
+    for attribute, value in ((33, 2), (DWMWA_BORDER_COLOR, _colorref(palette['border_subtle']))):
+        data = ctypes.c_int(value)
+        try: ctypes.windll.dwmapi.DwmSetWindowAttribute(int(widget.winId()), attribute, ctypes.byref(data), ctypes.sizeof(data))
+        except (OSError, AttributeError): return
+
+
+class Edge(QWidget):
+    """One side or corner of the window; dragging it resizes."""
+    SHAPES = {(1, 0): Qt.SizeHorCursor, (0, 1): Qt.SizeVerCursor, (1, 1): Qt.SizeFDiagCursor, (-1, 1): Qt.SizeBDiagCursor}
+
+    def __init__(self, window, x, y):
+        super().__init__(window); self.x_side, self.y_side = x, y; self.start = None
+        self.setCursor(self.SHAPES.get((x, y)) or self.SHAPES[(-x, -y)]); self.setStyleSheet('background:transparent')
+
+    def place(self, width, height, thick=5, corner=12):
+        x, y = self.x_side, self.y_side; size = (corner, corner) if x and y else (thick, height) if x else (width, thick)
+        self.setGeometry(width - size[0] if x > 0 else 0, height - size[1] if y > 0 else 0, *size); self.raise_()
+
+    def mousePressEvent(self, event):
+        if event.button() == Qt.LeftButton: self.start = event.globalPosition().toPoint(), QRect(self.window().geometry())
+
+    def mouseMoveEvent(self, event):
+        if self.start is None: return
+        window = self.window(); by = event.globalPosition().toPoint() - self.start[0]; box = QRect(self.start[1]); least = window.minimumSize().expandedTo(window.minimumSizeHint())
+        if self.x_side > 0: box.setRight(max(box.left() + least.width() - 1, box.right() + by.x()))
+        if self.x_side < 0: box.setLeft(min(box.right() - least.width() + 1, box.left() + by.x()))
+        if self.y_side > 0: box.setBottom(max(box.top() + least.height() - 1, box.bottom() + by.y()))
+        if self.y_side < 0: box.setTop(min(box.bottom() - least.height() + 1, box.top() + by.y()))
+        window.setGeometry(box)
+
+    def mouseReleaseEvent(self, _): self.start = None
+
+
+class OwnBar(QObject):
+    """Makes a window's own header its title bar: no Windows bar, the header moves it and the edges resize it."""
+
+    def __init__(self, window, header):
+        super().__init__(window); self.w, self.header = window, header; window.setWindowFlag(Qt.FramelessWindowHint, True); window.setProperty('kineticOwnBar', True)
+        self.edges = [Edge(window, x, y) for x, y in ((-1, 0), (1, 0), (0, -1), (0, 1), (-1, -1), (1, 1), (-1, 1), (1, -1))]
+        window.installEventFilter(self); header.installEventFilter(self)
+
+    def eventFilter(self, watched, event):
+        kind = event.type()
+        if watched is self.w and kind in (QEvent.Resize, QEvent.Show):
+            fixed = self.w.minimumSize() == self.w.maximumSize()
+            for edge in self.edges: edge.place(self.w.width(), self.w.height()); edge.setVisible(not fixed)
+            if kind == QEvent.Show:
+                from .theme_widgets import palette
+                outline(self.w, palette())
+        elif watched is self.header and kind == QEvent.MouseButtonPress and event.button() == Qt.LeftButton and self.w.windowHandle():
+            self.w.windowHandle().startSystemMove(); return True
+        return False
+
+
 EVENT_OBJECT_CREATE, EVENT_OBJECT_SHOW, WINEVENT_OUTOFCONTEXT = 0x8000, 0x8002, 0
 
 
@@ -102,5 +162,7 @@ def restyle_open_windows(palette):
     """After a theme change: recolour every open pop-up now; hidden ones update when next shown."""
     from .qt_threads import app_widgets
     for widget in app_widgets(top_level=True):
-        if widget.isVisible(): style_title_bar(widget, palette)
+        if widget.property('kineticOwnBar'):
+            if widget.isVisible(): outline(widget, palette)
+        elif widget.isVisible(): style_title_bar(widget, palette)
         elif widget.property('kineticTitleBar'): widget.setProperty('kineticTitleBar', None)

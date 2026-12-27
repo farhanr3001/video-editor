@@ -486,6 +486,7 @@ def worker(path):
 def render_native(job,directory,progress=None,cancel=None,stall_timeout=90):
     from .export_process import ChildJob,stop
     from .process import popen
+    from .job_pause import wait_while_paused
     directory=Path(directory);config=directory/'gpu-job.json';job=dict(job,parent_pid=os.getpid(),gentle=getattr(_manner,'gentle',False))
     config.write_text(json.dumps(job,allow_nan=False),encoding='utf-8')
     command=[sys.executable]
@@ -496,6 +497,7 @@ def render_native(job,directory,progress=None,cancel=None,stall_timeout=90):
         child=popen(command,stdout=log,stderr=subprocess.STDOUT);owner=ChildJob(child)
         try:
             while True:
+                advanced+=wait_while_paused(child,cancel)
                 if cancel and cancel.is_set():raise RuntimeError('Export cancelled. Previous output is unchanged.')
                 try:status=json.loads(Path(job['status']).read_text(encoding='utf-8'))
                 except (OSError,ValueError):pass

@@ -79,6 +79,7 @@ class RecoveryDialog(QDialog):
         except Exception:QMessageBox.warning(self,'Unable to restore','This recovery copy could not be opened. Try an earlier copy.');return
         if not self.owner.confirm_project_switch():return
         project.path='';self.owner.set_project(project);self.owner._saved_project_key=None;self.owner._saved_close_key=None
+        self.owner._restored_from=store.source_of(self.rows[index]['path'])     # Save offers the project it came from
         store.acknowledge(self.rows[index]['path'])
         self.owner.statusBar().showMessage('Recovery copy opened. Save it when you are ready.',8000);self.accept()
 

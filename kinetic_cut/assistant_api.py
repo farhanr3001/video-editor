@@ -1464,6 +1464,8 @@ class EditorAPI:
         if operation=='save':
             if not path or Path(path).suffix.lower()!='.kcut':raise ValueError('Provide a .kcut output path')
             if Path(path).exists() and not overwrite:raise ValueError('File exists; explicitly set overwrite=true to replace it')
+            from .close_guard import name_after_file
+            name_after_file(self.w.compounds.root(),path)
             self.w.compounds.root().save(path); self.w._saved_project_key=self.w._history_key(self.w.project)
             from .close_guard import mark_saved
             mark_saved(self.w)

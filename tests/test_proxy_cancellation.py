@@ -49,11 +49,12 @@ class ProxyCancellationTests(unittest.TestCase):
         self.w.project.timeline.append(TimelineItem('restored','m','video_1',0,2,in_point=100));self.q.request()
         self.assertEqual(len(self.workers),1);self.assertEqual(completed.read_bytes(),b'complete cached copy')
         self.assertEqual(self.w.proxies['m'],str(completed));self.assertEqual(self.media.duration,3261.15)
-    def test_inactive_timeline_does_not_restart_removed_import_work(self):
+    def test_a_source_only_another_timeline_uses_waits_and_never_restarts(self):
         self.q.extra_ids.add('m');self.q.request();token=self.q.token
         self.w.project.other_timelines=[dict(id='old',name='Old',number=1,data=dict(timeline=[dict(media_id='m')]))]
-        self.w.project.timeline.clear();self.q.request();self.assertTrue(token.is_set())
-        self.workers[0].signals.finished.emit();self.assertEqual(len(self.workers),1)
+        self.w.project.timeline.clear();self.q.request();self.assertTrue(token.paused);self.assertFalse(token.is_set())
+        for _ in range(5):self.q.request()
+        self.assertEqual(len(self.workers),1);self.assertFalse(self.q.busy)
 
 
 if __name__=='__main__':unittest.main()

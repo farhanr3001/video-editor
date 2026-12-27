@@ -290,6 +290,15 @@ def prune_idle_playback(root=None, max_idle=PLAYBACK_IDLE_SECONDS, now=None):
                 pass
     except (OSError, ValueError):
         logging.exception('Could not prune idle playback copies')
+    # Work folders of part copies whose editor was ended from outside.
+    import shutil
+    try:
+        for path in (folder.iterdir() if folder.is_dir() and not folder.is_symlink() and folder.resolve().is_relative_to(root.resolve()) else ()):
+            if (re.fullmatch(r'(full-seek-)?[0-9a-f]{16}-parts-[0-9a-f]{10}-\w+', path.name) and path.is_dir() and not path.is_symlink()
+                    and now - path.stat().st_mtime >= max_idle):
+                shutil.rmtree(path, ignore_errors=True)
+    except OSError:
+        logging.exception('Could not remove unfinished playback copies')
     try:
         if root.is_dir() and not root.is_symlink():
             for path in _files(root, 'audio-preview'):
@@ -609,7 +618,7 @@ class CacheManagerDialog(QDialog):
             quality=getattr(window,'preview_quality',None)
             if quality:
                 quality.seek_ready.clear(); quality.seek_signatures.clear()
-                quality.ready.clear(); quality.ready_signatures.clear()
+                quality.ready.clear(); quality.ready_signatures.clear(); quality.parts.clear(); quality.partial=set()
                 quality.compat_ready.clear(); quality.compat_signatures.clear()
             window.transport.sync()
         if 'vision-renders' in selected:

@@ -3,7 +3,7 @@ import concurrent.futures,json,os,subprocess,sys,tempfile,unittest
 from pathlib import Path
 from unittest.mock import patch
 from PySide6.QtCore import QEvent,QEventLoop,QThreadPool,QTimer
-from PySide6.QtWidgets import QApplication,QMessageBox,QPushButton
+from PySide6.QtWidgets import QApplication
 from kinetic_cut.assistant import claude_config,claude_snippet,claude_code_command,register_claude,configure_startup_connection
 from kinetic_cut.assistant_api import revision
 
@@ -41,12 +41,10 @@ class ClaudeLiveTests(unittest.TestCase):
         self.c.stop();self.w.close();QThreadPool.globalInstance().waitForDone(10000);self.w.deleteLater();self.app.sendPostedEvents(None,QEvent.DeferredDelete);self.app.processEvents()
     def test_buttons_registration_copy_and_headless_startup(self):
         self.c.show();self.app.processEvents();dialog=self.c.dialog
-        buttons={b.text():b for b in dialog.findChildren(QPushButton)}
-        self.assertIn('Connect to Claude Desktop',buttons);self.assertIn('Copy Claude Code command',buttons)
-        with patch('kinetic_cut.assistant.register_claude',return_value='test-config') as reg,patch.object(QMessageBox,'information'),patch('kinetic_cut.config.save_settings'):
-            buttons['Connect to Claude Desktop'].click();reg.assert_called_once();self.assertTrue(dialog.auto.isChecked())
-        buttons['Copy Claude Desktop JSON'].click();self.assertIn('kinetic-cut',json.loads(QApplication.clipboard().text())['mcpServers'])
-        buttons['Copy Claude Code command'].click();self.assertTrue(QApplication.clipboard().text().startswith('claude mcp add-json '))
+        with patch('kinetic_cut.assistant.register_claude',return_value='test-config') as reg,patch('kinetic_cut.config.save_settings'):
+            dialog.rows['claude'].button.click();reg.assert_called_once();self.assertTrue(dialog.auto.isChecked())
+        dialog.copy_claude();self.assertIn('kinetic-cut',json.loads(QApplication.clipboard().text())['mcpServers'])
+        dialog.copy_claude_code();self.assertTrue(QApplication.clipboard().text().startswith('claude mcp add-json '))
         with patch('kinetic_cut.assistant.register_claude',return_value='test-config') as reg,patch('kinetic_cut.config.save_settings'):
             configure_startup_connection(self.w,['--connect-claude']);reg.assert_called_once()
         self.assertFalse(self.c.verified)

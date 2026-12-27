@@ -8,17 +8,17 @@ The running editor's `tools/list`, `get_state` and `get_capabilities` take prece
 
 Kinetic Cut's **AI Assistant** panel manages a local MCP connection. It is not an embedded chatbot or an AI subscription. Keep the editor open; give editing instructions in your MCP client.
 
-1. Open the editor's AI Assistant panel and enable its connection. Optionally enable **Enable this connection whenever Kinetic Cut opens**.
+1. Open the editor's AI Assistant panel and choose **Turn on**. Optionally tick **Turn on whenever Kinetic Cut opens**. **Copy instructions** copies a message that any MCP-capable assistant can follow to add this server to its own settings.
 2. Choose the appropriate connection button or copy the configuration from that panel.
 3. Restart/reload the MCP client as described below. Enable Kinetic Cut's tools in the intended chat.
 4. Call `get_editor_guide`, `get_state` and `get_capabilities`. A saved configuration alone does not prove connection. The panel verifies real handshake/tool requests.
 
 | Client | Current editor setup |
 | --- | --- |
-| Codex | **Connect to Codex**, or **Copy Codex TOML**; reload servers/restart the client. The generated connection uses authenticated loopback HTTP. |
-| Claude Desktop | **Connect to Claude Desktop**, or **Copy Claude Desktop JSON**. Fully quit Claude, including its tray process, then reopen and enable the tools. Setup merges other servers and backs up existing configuration. |
-| Claude Code | **Copy Claude Code command**; paste the generated command into PowerShell and check `/mcp`. The editor emits a user-scoped `claude mcp add-json` stdio registration. |
-| Antigravity | **Connect to Antigravity**, or **Copy Antigravity JSON**, then reload MCP servers/restart. |
+| Codex | **Connect** on the ChatGPT / Codex row, or **Copy settings (TOML)** in its menu; reload servers/restart the client. The generated connection uses authenticated loopback HTTP. |
+| Claude Desktop | **Connect** on the Claude row, or **Copy settings (JSON)** in its menu. Fully quit Claude, including its tray process, then reopen and enable the tools. Setup merges other servers and backs up existing configuration. |
+| Claude Code | The Code tab in the Claude app uses the Claude Desktop connection. For Claude Code in a terminal: **Copy instructions** and paste them there, or **Copy command for Claude Code in a terminal** in the Claude row's menu; paste that command into PowerShell and check `/mcp`. The editor emits a user-scoped `claude mcp add-json` stdio registration. |
+| Antigravity | **Connect** on the Antigravity row, or **Copy settings (JSON)** in its menu, then reload MCP servers/restart. |
 | Other local MCP clients | Use a compatible HTTP configuration, or the installed editor's stdio bridge shown below. Prefer the panel's generated values. |
 
 The installed stdio bridge needs no separate Python/Node installation or model API key. The external assistant's own account/runtime requirements are separate. Browser-only Claude cannot directly launch this Windows local bridge.
@@ -118,7 +118,7 @@ Supported atomic operation families:
 | `insert_transition` | `name`, `track`, `duration`, `alignment`, optional endpoint IDs / `cut_time`, `properties`. |
 | `set_caption_style` | Existing preset/template ID, optional `properties`, `caption_ids`; see caption scope caveat below. |
 | `apply_vertical_framing` | `mode`, foreground/background tracks, optional `scale`. |
-| `ripple_delete_range` | `start`, `end` (timeline seconds). Removes that range from every unlocked track, closes the gap, splits captions at the cut and keeps only the words outside it, and repairs transitions, the same as a manual Ripple Delete. Use it for dead air, jump cuts and filler. Locked tracks are not shifted; they are listed in the result's `details`. Re-read `get_state` afterwards: item ids of split clips change. |
+| `ripple_delete_range` | `start`, `end` (timeline seconds). Removes that range from every unlocked track, closes the gap, splits captions at the cut and keeps only the words outside it, and repairs transitions, the same as a manual Delete (which closes the gap). Use it for dead air, jump cuts and filler. Locked tracks are not shifted; they are listed in the result's `details`. Re-read `get_state` afterwards: item ids of split clips change. |
 | `fit_region` | `id` or `ids`, `source_rect` and `target_rect` (`x`,`y`,`width`,`height`, normalized; the source rect is relative to the full source, the target rect to the output frame with a top-left origin), `mode`: `fit` (default, whole region visible inside the box) or `fill` (box covered, region trimmed to its shape). Sets crop and transform from the framing formula and returns `layer_px`, `box_px` and `covers_box` in `details`. |
 
 Use `history` with `direction: "undo"` or `"redo"` when appropriate; it affects the shared editor history. Save to explicit `.kcut` paths. `overwrite: false` protects existing save/export files. `project_file` supports `new`, `open`, `save`, `checkpoint`; new/open checkpoint current work, but a checkpoint is not a substitute for a deliberate final save. Source media files are not deleted by removing timeline clips. `exit_application` closes the app like File > Exit, which is handy before rebuilding or replacing the installed program. It is refused while the project has unsaved changes (save with `project_file`, or pass `discard_unsaved: true` to deliberately lose them) and while a render is running. The app closes shortly after the response, so the connection drops; the user must relaunch it and enable the connection again.

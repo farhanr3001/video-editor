@@ -59,6 +59,12 @@ _LUCIDE = {
     'folder': '<path d="m6 14 1.5-2.9A2 2 0 0 1 9.24 10H20a2 2 0 0 1 1.94 2.5l-1.54 6a2 2 0 0 1-1.95 1.5H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h3.9a2 2 0 0 1 1.69.9l.81 1.2a2 2 0 0 0 1.67.9H18a2 2 0 0 1 2 2v2"/>',
     'list-checks': '<path d="m3 17 2 2 4-4"/><path d="m3 7 2 2 4-4"/><path d="M13 6h8"/><path d="M13 12h8"/><path d="M13 18h8"/>',
     'queue': '<path d="M21 15V6"/><path d="M18.5 18a2.5 2.5 0 1 0 0-5 2.5 2.5 0 0 0 0 5Z"/><path d="M12 12H3"/><path d="M16 6H3"/><path d="M12 18H3"/>',
+    'shield': '<path d="M20 13c0 5-3.5 7.5-7.66 8.95a1 1 0 0 1-.67-.01C7.5 20.5 4 18 4 13V6a1 1 0 0 1 1-1c2 0 4.5-1.2 6.24-2.72a1.17 1.17 0 0 1 1.52 0C14.51 3.81 17 5 19 5a1 1 0 0 1 1 1z"/><path d="m9 12 2 2 4-4"/>',
+    'volume': '<path d="M11 4.702a.705.705 0 0 0-1.203-.498L6.413 7.587A1.4 1.4 0 0 1 5.416 8H3a1 1 0 0 0-1 1v6a1 1 0 0 0 1 1h2.416a1.4 1.4 0 0 1 .997.413l3.383 3.384A.705.705 0 0 0 11 19.298z"/><path d="M16 9a5 5 0 0 1 0 6"/><path d="M19.364 18.364a9 9 0 0 0 0-12.728"/>',
+    'message': '<path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/>',
+    'zap': '<path d="M4 14a1 1 0 0 1-.78-1.63l9.9-10.2a.5.5 0 0 1 .86.46l-1.92 6.02A1 1 0 0 0 13 10h7a1 1 0 0 1 .78 1.63l-9.9 10.2a.5.5 0 0 1-.86-.46l1.92-6.02A1 1 0 0 0 11 14z"/>',
+    'unlink': '<path d="m18.84 12.25 1.72-1.71h-.02a5.004 5.004 0 0 0-.12-7.07 5.006 5.006 0 0 0-6.95 0l-1.72 1.71"/><path d="m5.17 11.75-1.71 1.71a5.004 5.004 0 0 0 .12 7.07 5.006 5.006 0 0 0 6.95 0l1.71-1.71"/><path d="M8 2v3"/><path d="M2 8h3"/><path d="M16 19v3"/><path d="M19 16h3"/>',
+    'dots': '<circle cx="12" cy="12" r="1"/><circle cx="19" cy="12" r="1"/><circle cx="5" cy="12" r="1"/>',
     'eye': '<path d="M2.062 12.348a1 1 0 0 1 0-.696 10.75 10.75 0 0 1 19.876 0 1 1 0 0 1 0 .696 10.75 10.75 0 0 1-19.876 0"/><circle cx="12" cy="12" r="3"/>',
 }
 _SVG = ('<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" '
@@ -127,6 +133,7 @@ QFrame[dashed="true"] { background:@bg_input; border:1px dashed @border_subtle; 
 QFrame[notice="warning"] { background:@warning_soft; border:1px solid @warning_line; border-radius:10px; }
 QFrame[notice="danger"] { background:@danger_soft; border:1px solid @danger_line; border-radius:8px; }
 QFrame[notice="accent"] { background:@accent_soft; border:1px solid @accent_line; border-radius:10px; }
+QFrame[notice="success"] { background:@success_soft; border:1px solid @success_line; border-radius:10px; }
 QFrame[tab] { background:transparent; border:1px solid @border_subtle; border-radius:8px; }
 QFrame[tab]:hover, QFrame[tab]:focus { background:@bg_hover; border:1px solid @text_sub; }
 QFrame[tab="open"] { background:@accent_soft; border:1px solid @accent; }
@@ -414,6 +421,8 @@ class SocialDialog(QDialog):
         self.footer_rule = rule(); root.addWidget(self.footer_rule)
         foot = QFrame(); foot.setObjectName('footer'); self.footer = QHBoxLayout(foot); self.footer.setContentsMargins(18, 12, 18, 12); self.footer.setSpacing(8)
         self.footer.addStretch(1); root.addWidget(foot)
+        from .title_bar import OwnBar
+        self.own_bar = OwnBar(self, head)
 
 
 def scroller(widget: QWidget) -> QScrollArea:

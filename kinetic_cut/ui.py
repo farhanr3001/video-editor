@@ -226,6 +226,7 @@ class MainWindow(QMainWindow):
         self.transport.stateChanged.connect(lambda playing:self.preview.set_transform_controls_visible(not playing and self.current_page==0 and self.transform_box_tool.isChecked()))
         self.transport.stateChanged.connect(self.preview.set_playback_active)
         self.transport.stateChanged.connect(lambda playing:setattr(self.timeline,'manual_playback_navigation',False) if playing else None)
+        self.transport.stateChanged.connect(lambda playing:self.preview_quality.playback(playing))
         self.transport.stateChanged.connect(lambda playing:None if playing else self.preview_quality.apply())
         self.transport.stateChanged.connect(lambda _:self.preview.update())
         progress(94,"Preparing workspace")
@@ -242,7 +243,11 @@ class MainWindow(QMainWindow):
         from .social_ui import SocialController
         self.socials=SocialController(self)
         self.header_actions_layout.insertWidget(0,self.socials.button)
-        for header in (self.assistant_button,self.socials.button):header.setProperty('quiet',False); header.setProperty('headerButton',True)
+        from .final_check_ui import FinalCheck
+        self.final_check=FinalCheck(self); self.header_actions_layout.insertWidget(0,self.final_check.button)
+        self.find_button=button('Find',self.open_find,quiet=True,tooltip='Find spoken words, clips, media, Power Bin items, effects and tools · Ctrl+F',icon='search'); self.find_button.setObjectName('findAnythingButton')
+        self.header_actions_layout.insertWidget(0,self.find_button); self.delivery.show_check(self.final_check.row)
+        for header in (self.assistant_button,self.socials.button,self.find_button):header.setProperty('quiet',False); header.setProperty('headerButton',True)
         self.assistant_connection.refresh_button()
         from .recovery_store import has_crashed
         crashed_previous=has_crashed()
@@ -296,7 +301,7 @@ class MainWindow(QMainWindow):
         act_export = QAction("Export", self); act_export.triggered.connect(self.open_export); act_export.setShortcut(QKeySequence(self.settings.get("shortcuts", {}).get("export", "Ctrl+E"))); self.addAction(act_export); self.shortcut_actions["export"]=act_export
 
         # Edit and Workflow menus
-        entries=[(edit_menu,"Undo",self.undo,"Ctrl+Z","undo"),(edit_menu,"Redo",self.redo,"Ctrl+Shift+Z","redo"),(edit_menu,"Select All",self.select_all,"Ctrl+A",None),(edit_menu,"Select Everything After Playhead",self.select_after_playhead,"Ctrl+Shift+A",None),(edit_menu,"Insert Space at Playhead…",self.insert_space,"",None),(edit_menu,"Split Clip",self.split_selected,"Ctrl+B","cut"),(edit_menu,"Delete gaps",self.delete_gaps,"",None),(edit_menu,"Lift",lambda:self.delete_selected(False),"Backspace","delete"),(edit_menu,"Ripple Delete",lambda:self.delete_selected(True),"Delete","ripple_delete"),(workflow,"Apply vertical layout",self.apply_vertical,"V","vertical_layout"),(workflow,"Remove Silence (linked audio)",self.remove_silence,"Shift+S","remove_silence"),(workflow,"Generate captions",self.generate_captions,"G","captions"),(workflow,"Generate TTS Dialogue…",self.generate_tts_dialogue,"","tts_dialogue"),(workflow,"AI Voiceover (Text to Speech)…",self.open_tts_dialog,"Alt+T",None),(workflow,"Instant cut package",self.instant_package,"Ctrl+Shift+I","instant_package"),(workflow,"Save layout template…",self.save_template,"",None),(workflow,"Apply layout template…",self.apply_template,"",None),(workflow,"UI Themes…",self.open_ui_themes_dialog,"",None),(workflow,"Settings…",self.open_settings,"Ctrl+,",None)]
+        entries=[(edit_menu,"Undo",self.undo,"Ctrl+Z","undo"),(edit_menu,"Redo",self.redo,"Ctrl+Shift+Z","redo"),(edit_menu,"Select All",self.select_all,"Ctrl+A",None),(edit_menu,"Select Everything After Playhead",self.select_after_playhead,"Ctrl+Shift+A",None),(edit_menu,"Insert Space at Playhead…",self.insert_space,"",None),(edit_menu,"Split Clip",self.split_selected,"Ctrl+B","cut"),(edit_menu,"Delete gaps",self.delete_gaps,"",None),(edit_menu,"Delete",lambda:self.delete_selected(True),"Delete","ripple_delete"),(edit_menu,"Delete, Leave Gap",lambda:self.delete_selected(False),"Backspace","delete"),(workflow,"Apply vertical layout",self.apply_vertical,"V","vertical_layout"),(workflow,"Remove Silence (linked audio)",self.remove_silence,"Shift+S","remove_silence"),(workflow,"Generate captions",self.generate_captions,"G","captions"),(workflow,"Generate TTS Dialogue…",self.generate_tts_dialogue,"","tts_dialogue"),(workflow,"AI Voiceover (Text to Speech)…",self.open_tts_dialog,"Alt+T",None),(workflow,"Instant cut package",self.instant_package,"Ctrl+Shift+I","instant_package"),(workflow,"Save layout template…",self.save_template,"",None),(workflow,"Apply layout template…",self.apply_template,"",None),(workflow,"UI Themes…",self.open_ui_themes_dialog,"",None),(workflow,"Settings…",self.open_settings,"Ctrl+,",None)]
         for menu,text,callback,shortcut,logical in entries:
             action=QAction(text,self); action.triggered.connect(callback)
             if shortcut:action.setShortcut(QKeySequence(self.settings.get("shortcuts",{}).get(logical,shortcut) if logical else shortcut))
@@ -306,6 +311,9 @@ class MainWindow(QMainWindow):
             if menu is workflow and text != "Settings…":self.addAction(action)
             else:menu.addAction(action)
             if text not in {"Settings…"}:self.editing_actions.append(action)
+        edit_menu.addSeparator()
+        for text,callback,logical in (("Find Anything…",self.open_find,"find"),("Final Check…",lambda:self.final_check.open(),"final_check")):
+            action=QAction(text,self); action.setShortcut(QKeySequence(self.settings.get("shortcuts",{}).get(logical,""))); action.triggered.connect(callback); edit_menu.addAction(action); self.shortcut_actions[logical]=action
         edit_menu.addSeparator()
         for command,key in (("cut","Ctrl+X"),("copy","Ctrl+C"),("paste","Ctrl+V")):
             action=QAction(command.title(),self); action.setShortcut(QKeySequence(key)); action.triggered.connect(lambda checked=False,c=command:self.timeline_clipboard(c)); edit_menu.addAction(action); self.editing_actions.append(action)
@@ -328,6 +336,7 @@ class MainWindow(QMainWindow):
     def set_project(self,project:Project):
         record_action('project.switch',name=project.name,path=project.path,items=len(project.timeline),captions=len(project.captions))
         self.flush_text_edit()
+        if not getattr(self,'_switching_timeline',False):self._restored_from=''
         if project is not self.project:
             # Inference belongs to the document that started it. Stop that
             # caption job promptly instead of occupying the engine after Open/New.
@@ -360,7 +369,9 @@ class MainWindow(QMainWindow):
         self.preview_quality.apply(); self.preview_quality.request()
 
     def request_timeline_previews(self):
+        """Waveforms and pictures for the open timeline only."""
         self._waveform_wanted = set()
+        self.media_panel.forget_queued_thumbnails()
         audio_tracks = set(self.project.audio_tracks)
         audio_ids = {item.media_id for item in self.project.timeline if item.track in audio_tracks}
         for media_id in dict.fromkeys(item.media_id for item in self.project.timeline if item.media_id):
@@ -417,7 +428,13 @@ class MainWindow(QMainWindow):
             if key not in self._waveform_wanted or getattr(self,'_closing',False):
                 skipped=True
                 return None
-            return waveform(source,ffmpeg)
+            # Leaving this timeline parks the decode; coming back carries on from there.
+            values=waveform(source,ffmpeg,wanted=lambda:key in self._waveform_wanted and not getattr(self,'_closing',False))
+            skipped=values is None
+            if getattr(self,'_closing',False):
+                from .waveforms import drop_parked
+                drop_parked()
+            return values
         worker=Worker(generate)
         worker.task_label='Generate audio waveform'
         if not hasattr(self,'_waveform_pool'):
@@ -484,7 +501,14 @@ class MainWindow(QMainWindow):
             timeline_name=self.project.timeline_name
             old_media=self.project.media if self.project else []
             render_history=self.project.render_history
+            previous=self.project
             self.project=self.timeline_sessions.restore(self._history[index],self.project) if self.project.other_timelines else self._history[index].active_snapshot()
+            # Undo changes the edit, never which file the project belongs to: older steps
+            # can come from before it was first saved.
+            self.project.path=previous.path; self.project.portable_media=previous.portable_media
+            if self.project.path:
+                from .close_guard import name_after_file
+                name_after_file(self.project,self.project.path)
             self.project.playhead=position; self.project.render_history=copy.deepcopy(render_history)
             self.project.ensure_track_model(); self.preview.set_project(self.project); self.timeline.set_project(self.project); self.project_label.setText(Path(self.project.path).stem if self.project.path else self.project.name); self.caption_panel.refresh()
             if self.project.media!=old_media:
@@ -530,12 +554,18 @@ class MainWindow(QMainWindow):
         worker.signals.finished.connect(self.worker_finished,Qt.QueuedConnection)
         getattr(worker,'pool',self.thread_pool).start(worker)
 
+    def set_worker_paused(self,worker,paused):
+        if getattr(worker,'paused',False)==paused:return
+        worker.paused=paused
+        if hasattr(self,'background_tasks'):self.background_tasks.set_paused(worker.signals,paused)
+        self.update_job_status()
+
     def update_job_status(self):
         if not hasattr(self,"job_status"):return
         # File/folder presence polling is maintenance, not an import/render job.
         # Keep its lifetime tracked for shutdown without relayout/animation on
         # every no-change scan while the owner plays or interacts with the UI.
-        count=sum(not getattr(job,'maintenance',False) for job in self._workers)
+        count=sum(not getattr(job,'maintenance',False) and not getattr(job,'paused',False) for job in self._workers)
         self.job_progress.setVisible(count>0)
         self.job_status.setText(f"{count} background task{'s' if count!=1 else ''}" if count else "Background tasks")
 
@@ -886,6 +916,8 @@ class MainWindow(QMainWindow):
         refresh_workspace_theme(self, palette)
         if hasattr(self, "socials"):
             self.socials.refresh_theme()
+        if hasattr(self, "final_check"):
+            self.final_check.theme_changed()
 
 
     def load_project_path(self,path):
@@ -894,6 +926,8 @@ class MainWindow(QMainWindow):
         try:project=Project.load(path)
         except Exception as error:QMessageBox.critical(self,"Open failed",str(error)); return False
         if not self.confirm_project_switch():return False
+        from .close_guard import name_after_file
+        name_after_file(project,path)
         self.set_project(project); self._saved_project_key=self._history_key(project)
         from .close_guard import mark_saved
         mark_saved(self,project); remember(self,path)
@@ -926,13 +960,18 @@ class MainWindow(QMainWindow):
             try:root.mkdir(parents=True,exist_ok=True)
             except OSError as error:
                 QMessageBox.warning(self,"Save failed",str(error)); return False
-            name="".join(c if c not in '<>:"/\\|?*' else '_' for c in self.project.name)
+            from .close_guard import title
+            origin=Path(self._restored_from) if not document.path and getattr(self,'_restored_from','') else None
+            name="".join(c if c not in '<>:"/\\|?*' else '_' for c in (origin.stem if origin else title(document)))
+            if origin and origin.parent.is_dir():root=origin.parent      # offer the file a restored copy came from
             path,_=QFileDialog.getSaveFileName(self,"Save project",str(root/(name+".kcut")),"Kinetic Cut (*.kcut)")
         if path:
             if not Path(path).suffix:path += ".kcut"
             try:
                 preserve_version(path)
-                document.save(path)
+                from .close_guard import name_after_file
+                name_after_file(document,path)
+                document.save(path); self._restored_from=''
             except Exception as error:QMessageBox.warning(self,"Save failed",str(error)); return False
             self._saved_project_key=self._history_key(self.project)
             from .close_guard import mark_saved
@@ -960,8 +999,8 @@ class MainWindow(QMainWindow):
         if not self.confirm_project_switch():return
         try:project=Project.load(available[labels.index(chosen)])
         except Exception as error:QMessageBox.warning(self,"Restore failed",str(error)); return
-        project.path=""  # Save As, never overwrite the original project silently.
-        self.set_project(project)
+        original=document.path; project.path=""  # Save As, never overwrite the original project silently.
+        self.set_project(project); self._restored_from=original
         self._saved_project_key=None
         self.statusBar().showMessage("Saved version opened as an unsaved edit — use Save As to keep it",7000)
 
@@ -1070,7 +1109,7 @@ class MainWindow(QMainWindow):
                 self.preview_quality.extra_ids.add(media.id)
                 self.preview_quality.request()
             elif media.kind=="video" and (media.width>2560 or media.height>1440):
-                self.queue_proxy(media)
+                self.queue_proxy(media,whole=False)
 
     def refresh_media(self):
         if hasattr(self,"media_panel"):self.media_panel.refresh(preserve=True); return
@@ -1092,15 +1131,19 @@ class MainWindow(QMainWindow):
         if media:self.current_media_id=media.id
 
     def preview_media(self,media):
-        if media.kind=="video":set_media_source(self.player,QUrl.fromLocalFile(self.proxies.get(media.id,media.path))); self.player.pause(); self.player.setPosition(round(self.project.mark_in*1000)); self.current_play_item=None
+        # A part copy only holds what the timeline uses; the source viewer needs all of it.
+        if media.kind=="video":set_media_source(self.player,QUrl.fromLocalFile(media.path if media.id in self.preview_quality.partial else self.proxies.get(media.id,media.path))); self.player.pause(); self.player.setPosition(round(self.project.mark_in*1000)); self.current_play_item=None
         elif media.kind=="image":self.preview.set_frame(QImage(media.path))
 
     def make_proxy(self):
         media=self.project.media_by_id(self.current_media_id)
         if media and media.kind=="video":self.queue_proxy(media)
 
-    def queue_proxy(self,media):
-        self.preview_quality.extra_ids.add(media.id); self.preview_quality.setCurrentIndex(1); self.preview_quality.request()
+    def queue_proxy(self,media,whole=True):
+        from .preview_parts import SHORT
+        # A long import waits until it is on a timeline; then only what is used is copied.
+        if whole or media.duration<=SHORT:self.preview_quality.extra_ids.add(media.id)
+        self.preview_quality.setCurrentIndex(1); self.preview_quality.request()
 
     def add_selected_to_timeline(self):
         self.media_panel.append_selected()
@@ -2399,7 +2442,7 @@ class MainWindow(QMainWindow):
         if not 64<=settings.width<=8192 or not 64<=settings.height<=8192 or settings.width%2 or settings.height%2 or not 1<=settings.fps<=240:
             raise ValueError("Use even canvas dimensions from 64–8192 pixels and a valid frame rate.")
         self.transport.pause(); self.project.name=name; self.project.settings=copy.deepcopy(settings)
-        self.refresh_project_settings(); self.project_label.setText(name)
+        self.refresh_project_settings(); self.project_label.setText(Path(self.project.path).stem if self.project.path else name)
         self.model_changed(); self.timeline_sessions.sync(); self.statusBar().showMessage(f"Project settings · {settings.width} × {settings.height} · {settings.fps} fps",5000)
 
     @edit_only
@@ -2421,6 +2464,10 @@ class MainWindow(QMainWindow):
             dialog.apply(); save_settings(self.settings); self.apply_shortcuts()
             folder=Path(self.settings.get("sfx_folder",""))
             if folder.is_dir():self.add_media_paths([str(x) for x in folder.iterdir() if x.suffix.lower() in AUDIO_EXTENSIONS])
+
+    def open_find(self):
+        from .quick_find import open_find
+        self.flush_text_edit(); return open_find(self)
 
     def open_export(self):
         from .workspace import set_page
@@ -2487,7 +2534,9 @@ class MainWindow(QMainWindow):
         if hasattr(self.inspector,'cancel_title_tts'):self.inspector.cancel_title_tts()
         self.compounds.cancel()
         self.media_panel.watch_folders.stop()
-        self.preview_quality.cancel()
+        self.preview_quality.close()
+        from .waveforms import drop_parked
+        self._waveform_wanted=set(); drop_parked()
         if hasattr(self,'assistant_connection'):self.assistant_connection.stop()
         self.delivery.clock.stop()
         if getattr(self,'_vision_cancel',None):self._vision_cancel.set()

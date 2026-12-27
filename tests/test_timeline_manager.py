@@ -83,7 +83,7 @@ class Window(QMainWindow):
         super().__init__(); self.setStatusBar(QStatusBar()); self.project = p; self.settings = {}; self.changes = 0
         from kinetic_cut.timeline_sessions import TimelineSessions
         self.timeline_sessions = TimelineSessions(self)
-        self.compounds = SimpleNamespace(stack=[])
+        self.compounds = SimpleNamespace(stack=[], root=lambda: self.project)
         self.queued = []
         self.delivery = SimpleNamespace(queue_timelines=lambda ids: (self.queued.extend(ids) or [i for i in ids], []),
                                         name=SimpleNamespace(isModified=lambda: True), timeline_changed=lambda: None)

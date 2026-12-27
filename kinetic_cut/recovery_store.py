@@ -89,6 +89,11 @@ def save(document,token):
     atomic(latest,document_text(body,[row_text(row,remembered=True) for row in document.other_timelines]))
     _written[str(latest)]=(stamp(latest),fingerprint);return latest
 
+def source_of(path):
+    """The saved project a recovery copy was made from, or nothing."""
+    try:return str(json.loads(Path(path).read_text(encoding='utf-8')).get('_recovery',{}).get('source') or '')
+    except (OSError,ValueError,AttributeError):return ''
+
 def legacy_paths():
     from .config import AUTOSAVE_PATH,DATA_DIR,CACHE_DIR
     return [AUTOSAVE_PATH,DATA_DIR/'recovery_backup_user_work.kcut',*(CACHE_DIR/'recovered').glob('*.kcut')]

@@ -40,7 +40,7 @@ class ProjectWaveformJobsTests(unittest.TestCase):
     def test_old_project_waveform_cannot_replace_same_id_in_new_project(self):
         a=self.project('a');b=self.project('b');entered=threading.Event()
         old=Waveform(np.array([[-100,100]],dtype=np.int16));new=Waveform(np.array([[-200,200]],dtype=np.int16))
-        def generate(path,*args):
+        def generate(path,*args,**kwargs):
             if path==a.media[0].path:entered.set();self.release.wait(3);return old
             return new
         with patch('kinetic_cut.ui.waveform',side_effect=generate):
@@ -52,7 +52,7 @@ class ProjectWaveformJobsTests(unittest.TestCase):
 
     def test_return_to_same_source_receives_inflight_result_without_duplicate_job(self):
         a=self.project('a');entered=threading.Event();values=Waveform(np.array([[-500,500]],dtype=np.int16))
-        def generate(*args):entered.set();self.release.wait(3);return values
+        def generate(*args,**kwargs):entered.set();self.release.wait(3);return values
         with patch('kinetic_cut.ui.waveform',side_effect=generate) as generate_mock:
             self.w.set_project(a);self.wait_until(entered.is_set)
             self.w.set_project(Project());self.w.set_project(a)
@@ -63,7 +63,7 @@ class ProjectWaveformJobsTests(unittest.TestCase):
     def test_old_failure_cannot_mark_new_project_waveform_failed(self):
         a=self.project('a');b=self.project('b');entered=threading.Event()
         new=Waveform(np.array([[-200,200]],dtype=np.int16))
-        def generate(path,*args):
+        def generate(path,*args,**kwargs):
             if path==a.media[0].path:
                 entered.set();self.release.wait(3);raise OSError('Old source became unreadable')
             return new

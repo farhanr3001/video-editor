@@ -35,6 +35,21 @@ class TitleBarColours(unittest.TestCase):
             self.assertEqual(dark, theme != 'ableton_gray', theme)      # light grey theme gets dark buttons and text
         self.assertEqual(title_bar._colorref('#112233'), 0x332211)
 
+    def test_windows_with_their_own_header_have_no_windows_bar(self):
+        from PySide6.QtCore import QPoint
+        from kinetic_cut import title_bar
+        from kinetic_cut.social_ui import SocialDialog
+        dialog = SocialDialog(None, 'Own header', 'Test'); dialog.setAttribute(Qt.WA_ShowWithoutActivating); dialog.setGeometry(-5000, -5000, 420, 300); dialog.show(); wait(60)
+        self.addCleanup(dialog.close); self.assertTrue(dialog.windowFlags() & Qt.FramelessWindowHint); self.assertFalse(title_bar.wants_theme_bar(dialog))
+        self.assertEqual(dialog.geometry().topLeft(), dialog.frameGeometry().topLeft())
+        edge = next(e for e in dialog.own_bar.edges if (e.x_side, e.y_side) == (1, 1))
+        before = dialog.size(); edge.start = (QPoint(0, 0), dialog.geometry())
+        from PySide6.QtCore import QEvent, QPointF
+        from PySide6.QtGui import QMouseEvent
+        def drag(x, y): edge.mouseMoveEvent(QMouseEvent(QEvent.MouseMove, QPointF(0, 0), QPointF(x, y), Qt.LeftButton, Qt.LeftButton, Qt.NoModifier))
+        drag(50, 40); self.assertEqual((dialog.width(), dialog.height()), (before.width() + 50, before.height() + 40)); drag(-4000, -4000); self.assertGreaterEqual(dialog.width(), dialog.minimumSizeHint().width())
+        dialog.setFixedSize(300, 200); wait(20); self.assertFalse(any(e.isVisible() for e in dialog.own_bar.edges))
+
     def test_which_windows_are_themed(self):
         from kinetic_cut import title_bar
         main = QWidget(); main.setProperty('kineticMainWindow', True)

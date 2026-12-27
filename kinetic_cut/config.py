@@ -35,6 +35,7 @@ DEFAULT_SHORTCUTS = {
     "vertical_layout": "V", "captions": "G", "remove_silence": "Shift+S",
     "instant_package": "Ctrl+Shift+I",
     "retime_controls": "Ctrl+R",
+    "find": "Ctrl+F", "final_check": "Ctrl+Shift+F",
 }
 
 

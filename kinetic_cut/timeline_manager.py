@@ -21,6 +21,7 @@ from PySide6.QtGui import QColor, QDrag, QFont, QImage, QPainter, QPainterPath, 
 from PySide6.QtWidgets import (QApplication, QDialog, QFrame, QGridLayout, QHBoxLayout, QLabel, QLineEdit, QMenu,
                                QMessageBox, QSizePolicy, QVBoxLayout, QWidget)
 
+from .close_guard import title
 from . import project_timelines
 from .config import CACHE_DIR
 from .timeline_aspect import describe, ratio
@@ -545,7 +546,7 @@ class TimelineManagerDialog(QDialog):
         bar = self.area.verticalScrollBar()
         # A restore still waiting from a previous rebuild wins over the (already reset) live value.
         scroll = self._scroll if getattr(self, '_scroll', None) is not None else bar.value(); self._scroll = scroll
-        name = self.w.project.name or 'this project'
+        name = title(self.w.compounds.root()) or 'this project'
         self.subtitle.setText(f"{len(rows)} timeline{'s' if len(rows) != 1 else ''} in {name} · drag one onto another to swap their places")
         restyle(self.gallery_button, active=self.view == 'gallery'); restyle(self.list_button, active=self.view == 'list')
         self.gallery_button.setIcon(icon('grid', '@text_main' if self.view == 'gallery' else '@text_sub'))
@@ -603,7 +604,7 @@ class TimelineManagerDialog(QDialog):
             self.tiles = order
         for tile, row in zip(order, rows):
             tile.set_row(row)
-        name = self.w.project.name or 'this project'
+        name = title(self.w.compounds.root()) or 'this project'
         self.subtitle.setText(f"{len(rows)} timeline{'s' if len(rows) != 1 else ''} in {name} · drag one onto another to swap their places")
         self.update_bar()
         return True

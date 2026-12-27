@@ -14,6 +14,31 @@ BIN_SAMPLES=24  # One millisecond, independent of recording length.
 BIN_SECONDS=BIN_SAMPLES/RATE
 BIN_BYTES=BIN_SAMPLES*2*2  # Two channels, signed 16-bit samples.
 _decode_lock = Lock()
+_parked = {}  # Unfinished decodes of timelines that are not open, by source_key.
+PARKED = 3
+
+
+class _Decode:
+    """One running decode. While nobody reads it, FFmpeg waits on its full pipe and uses no processor."""
+    def __init__(self,source,ffmpeg):
+        from .export_process import ChildJob
+        self.chunks=[]; self.pending=b''; self.errors=tempfile.TemporaryFile()
+        # stderr goes to a file: it cannot fill a pipe and deadlock decoding.
+        try:
+            self.process=popen([ffmpeg,'-hide_banner','-loglevel','error','-nostdin','-i',str(source),
+                    '-map','0:a:0','-vn','-ac','2','-ar',str(RATE),'-f','s16le','-'],
+                   stdin=subprocess.DEVNULL,stdout=subprocess.PIPE,stderr=self.errors)
+        except BaseException:self.errors.close(); raise
+        self.job=ChildJob(self.process)  # A parked decode never outlives the editor.
+    def close(self):
+        if self.process.poll() is None:self.process.kill()
+        self.process.stdout.close(); self.process.wait(); self.job.close(); self.errors.close()
+
+
+def drop_parked():
+    with _decode_lock:
+        while _parked:_parked.popitem()[1].close()
+
 
 def source_key(path):
     source=Path(path).resolve()
@@ -54,13 +79,15 @@ def cache_name(key):
     return hashlib.sha256(f'{source}:{size}:{modified}:signed-stereo-ms-v1'.encode()).hexdigest()[:24]+'.npz'
 
 
-def waveform(path,ffmpeg='ffmpeg',points=None):
+def waveform(path,ffmpeg='ffmpeg',points=None,wanted=None):
+    """`wanted` is asked while decoding. Once it says no the work so far is kept, None is
+    returned, and the next call for the same file carries on from there."""
     # Pool thumbnails and timeline clips share one cache and one decoder.
     with _decode_lock:
-        return _load_or_decode(path,ffmpeg)
+        return _load_or_decode(path,ffmpeg,wanted)
 
 
-def _load_or_decode(path,ffmpeg):
+def _load_or_decode(path,ffmpeg,wanted=None):
     # points is accepted for old callers, but never caps detail by file length.
     from .config import CACHE_DIR
     key=source_key(path); source=Path(key[0])
@@ -71,26 +98,25 @@ def _load_or_decode(path,ffmpeg):
             peaks=cached['peaks']
             if peaks.dtype==np.int16 and peaks.ndim==2 and peaks.shape[1]==2:return Waveform(peaks)
     except (OSError,ValueError,KeyError,EOFError):pass
-    chunks=[]; pending=b''
-    # Bound raw PCM memory regardless of source duration. stderr cannot fill a
-    # pipe and deadlock decoding; the process follows our hidden-window policy.
-    with tempfile.TemporaryFile() as errors:
-        with popen([ffmpeg,'-hide_banner','-loglevel','error','-nostdin','-i',str(source),
-                    '-map','0:a:0','-vn','-ac','2','-ar',str(RATE),'-f','s16le','-'],
-                   stdin=subprocess.DEVNULL,stdout=subprocess.PIPE,stderr=errors) as process:
-            try:
-                while True:
-                    raw=process.stdout.read(RATE*4)
-                    if not raw:break
-                    pending+=raw; usable=len(pending)//BIN_BYTES*BIN_BYTES
-                    if usable:
-                        blocks=np.frombuffer(pending[:usable],dtype='<i2').reshape(-1,BIN_SAMPLES*2)
-                        chunks.append(np.column_stack((blocks.min(axis=1),blocks.max(axis=1)))); pending=pending[usable:]
-                if process.wait()!=0:
-                    errors.seek(0); raise RuntimeError('Waveform decoding failed: '+errors.read(2000).decode(errors='replace'))
-            except BaseException:
-                if process.poll() is None:process.kill(); process.wait()
-                raise
+    # Bound raw PCM memory regardless of source duration.
+    decode=_parked.pop(key,None) or _Decode(source,ffmpeg); parked=False
+    try:
+        while True:
+            if wanted and not wanted():
+                parked=True; _parked[key]=decode
+                while len(_parked)>PARKED:_parked.pop(next(iter(_parked))).close()
+                return None
+            raw=decode.process.stdout.read(RATE*4)
+            if not raw:break
+            decode.pending+=raw; usable=len(decode.pending)//BIN_BYTES*BIN_BYTES
+            if usable:
+                blocks=np.frombuffer(decode.pending[:usable],dtype='<i2').reshape(-1,BIN_SAMPLES*2)
+                decode.chunks.append(np.column_stack((blocks.min(axis=1),blocks.max(axis=1)))); decode.pending=decode.pending[usable:]
+        if decode.process.wait()!=0:
+            decode.errors.seek(0); raise RuntimeError('Waveform decoding failed: '+decode.errors.read(2000).decode(errors='replace'))
+    finally:
+        if not parked:decode.close()
+    chunks,pending=decode.chunks,decode.pending
     if pending:
         tail=np.frombuffer(pending[:len(pending)//2*2],dtype='<i2')
         if len(tail):chunks.append(np.array([[tail.min(),tail.max()]],dtype=np.int16))

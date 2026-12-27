@@ -8,7 +8,7 @@ import urllib.request
 from .assistant import connection_settings
 
 
-def send_mcp_request(url, token, payload, timeout=120):
+def send_mcp_request(url, token, payload, timeout=120, client=''):
     body = json.dumps(payload, ensure_ascii=False, allow_nan=False).encode('utf-8')
     parsed = urllib.parse.urlsplit(url)
     req = urllib.request.Request(
@@ -22,6 +22,7 @@ def send_mcp_request(url, token, payload, timeout=120):
         },
         method='POST'
     )
+    if client: req.add_header('X-Kinetic-Client', client)      # Lets the editor show which app is connected.
     with urllib.request.urlopen(req, timeout=timeout) as resp:
         if resp.status == 200:
             raw = resp.read().decode('utf-8')
@@ -77,6 +78,7 @@ def run_bridge():
         except Exception:
             return ''
 
+    client = ''
     while True:
         try:
             line = _safe_readline()
@@ -95,6 +97,10 @@ def run_bridge():
         req_id = request.get('id')
         method = request.get('method', '')
 
+        if method == 'initialize' and isinstance(request.get('params'), dict):
+            info = request['params'].get('clientInfo')
+            client = ''.join(c for c in str(info.get('name', '') if isinstance(info, dict) else '') if ' ' <= c <= '~')[:100]
+
         # Attempt to reach Kinetic Cut HTTP server
         max_attempts = 3 if method == 'initialize' else 1
         response = None
@@ -107,7 +113,7 @@ def run_bridge():
                 token = config.get('token', '')
                 url = f"http://127.0.0.1:{port}/mcp"
 
-                response = send_mcp_request(url, token, request)
+                response = send_mcp_request(url, token, request, client=client)
                 last_error = None
                 break
             except urllib.error.HTTPError as http_err:
@@ -131,7 +137,7 @@ def run_bridge():
         elif req_id is not None and last_error is not None:
             error_msg = (
                 f"Kinetic Cut is not running or AI Assistant connection is disabled ({last_error}). "
-                "Please launch Kinetic Cut and click 'Enable connection' in the AI Assistant panel."
+                "Please launch Kinetic Cut and choose Turn on in its AI Assistant window."
             )
             err_resp = {
                 'jsonrpc': '2.0',

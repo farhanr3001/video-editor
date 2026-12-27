@@ -92,6 +92,10 @@ class MCPServer:
                     if not isinstance(params, dict):raise ValueError('params must be an object')
                 except (ValueError, OSError) as error:
                     self.reply(400, {'jsonrpc':'2.0','id':None,'error':{'code':-32700,'message':str(error)}}); return
+                info = params.get('clientInfo') if method == 'initialize' else None
+                name = info.get('name') if isinstance(info, dict) else self.headers.get('X-Kinetic-Client')
+                seen = getattr(bridge, 'client_seen', None)
+                if seen and name:seen(str(name)[:100])
                 if 'id' not in request:self.reply(202); return
                 result = None; error = None
                 try:

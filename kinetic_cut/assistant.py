@@ -1,5 +1,4 @@
 """MCP connection/status panel. Deliberately NOT an embedded AI chatbot."""
-from .theme_widgets import set_ui_style
 import json
 import os
 import secrets
@@ -7,8 +6,6 @@ import threading
 import time
 from pathlib import Path
 from PySide6.QtCore import QObject, Signal, Slot, Qt, QTimer
-from PySide6.QtWidgets import (QApplication,QDialog,QVBoxLayout,QHBoxLayout,QLabel,
-    QPushButton,QPlainTextEdit,QCheckBox,QMessageBox,QGridLayout)
 from .assistant_api import EditorAPI, TOOLS
 from .assistant_server import MCPServer
 
@@ -136,9 +133,26 @@ def claude_code_command(command=None, args=None):
     return "claude mcp add-json --scope user kinetic-cut '"+json.dumps(entry).replace("'", "''")+"'"
 
 
+def claude_path():return Path(os.environ.get('APPDATA', str(Path.home()/'AppData/Roaming')))/'Claude/claude_desktop_config.json'
+
+
+def setup_instructions():
+    """Plain instructions any AI app can follow to connect itself. Holds no access token: the bridge reads that locally."""
+    entry = claude_config(); toml = '[mcp_servers.kinetic_cut]\ncommand = '+json.dumps(entry['command'])+'\nargs = '+json.dumps(entry['args'])
+    return ('Please connect yourself to Kinetic Cut, the video editor on this Windows PC, by adding its local MCP server to your own settings.\n\n'
+            'Server name: kinetic-cut\nType: stdio (a local command)\nCommand: '+entry['command']+'\nArguments: '+' '.join(entry['args'])+'\n\n'
+            'Settings in JSON (Claude Desktop, Cursor, Windsurf, Antigravity, Gemini CLI and most others):\n'+claude_snippet()+'\n\n'
+            'For Claude Code, run this in PowerShell:\n'+claude_code_command()+'\n\n'
+            'For Codex, add this to config.toml:\n'+toml+'\n\n'
+            'For VS Code, use the same command and arguments under "servers" in mcp.json.\n\n'
+            'Rules:\n- Find your own MCP settings file and make a backup of it first.\n- Keep every other server and setting. If kinetic-cut is already there, replace only that one.\n'
+            '- If you cannot edit the file yourself, tell me exactly which file to open and what to paste.\n- Tell me if I need to restart you or reload MCP servers.\n\n'
+            'To check it: Kinetic Cut must be open with its AI connection turned on. Call the tool get_state and tell me the name of the open project.\n')
+
+
 def register_claude(path=None, command=None, args=None):
     """Merge Claude Desktop configuration; reject malformed files without changes."""
-    target = Path(path) if path else Path(os.environ.get('APPDATA', str(Path.home()/'AppData/Roaming')))/'Claude/claude_desktop_config.json'
+    target = Path(path) if path else claude_path()
     original = target.read_text(encoding='utf-8-sig') if target.exists() else ''
     data = json.loads(original) if original.strip() else {}
     if not isinstance(data, dict) or not isinstance(data.get('mcpServers', {}), dict):
@@ -161,7 +175,7 @@ class AssistantConnection(QObject):
     changed=Signal()
     def __init__(self,window):
         super().__init__(window); self.w=window; self.api=EditorAPI(window); self.server=None
-        self.config=connection_settings(); self.client=''; self.last_seen=0.; self.activity=[]; self.pending=[]; self.lock=threading.Lock()
+        self.config=connection_settings(); self.client=''; self.last_seen=0.; self.activity=[]; self.pending=[]; self.lock=threading.Lock(); self.clients={}
         self.requested.connect(self.execute,Qt.QueuedConnection); self.dialog=None; self.error=''
         self.badge_timer=QTimer(self); self.badge_timer.timeout.connect(self.refresh_button); self.badge_timer.start(5000)
         if window.settings.get('assistant_enabled',False):self.start()
@@ -195,7 +209,7 @@ class AssistantConnection(QObject):
                 # that may be a second Kinetic Cut, and the owner must see it.
                 if not port_reserved(error):raise
                 self.server=self.fallback_server(saved); moved=True
-            self.config['port']=self.server.port
+            self.server.client_seen=self.client_seen; self.config['port']=self.server.port
             connection_file().write_text(json.dumps(self.config,indent=2),encoding='utf-8')
             self.error=''
             if moved:self.note(f'Windows has reserved port {saved}, so the connection moved to port {self.server.port}. '
@@ -207,6 +221,9 @@ class AssistantConnection(QObject):
             reason=('Windows has reserved its port and no other port could be opened. '
                     if port_reserved(error) else 'Another program, possibly a second Kinetic Cut, is using its port. ')
             self.error='Could not start MCP. '+reason+str(error); self.note(self.error)
+    def client_seen(self,name):
+        """Called on the server's threads: which app sent a request, and when."""
+        self.clients={**self.clients,name:time.time()}
     def fallback_server(self,saved):
         last=None
         for port in [*range(48765,48775),0]:
@@ -219,7 +236,7 @@ class AssistantConnection(QObject):
             for request in self.pending:
                 request['cancelled']=True; request['error']='MCP connection stopped'; request['event'].set()
         if self.server:self.server.close(); self.server=None
-        self.client=''; self.last_seen=0.; self.note('MCP connection stopped.')
+        self.client=''; self.last_seen=0.; self.clients={}; self.note('MCP connection stopped.')
     def dispatch(self,name,args):
         if name=='apply_edits':return self.apply_edits(args)
         return self.ask(name,args)
@@ -258,7 +275,7 @@ class AssistantConnection(QObject):
             else:
                 # Stateless clients can reuse their tool list after the editor
                 # restarts. A valid authenticated request also verifies access.
-                if not self.client:self.client='MCP client'
+                if not self.client:self.client=max(self.clients,key=self.clients.get,default='MCP client')
                 name,args=request['name'],request['args']
                 if name=='_finish_edits':request['result']=self.api.finish_edits(**args)
                 else:
@@ -271,6 +288,7 @@ class AssistantConnection(QObject):
                 if request in self.pending:self.pending.remove(request)
             request['event'].set()
     def show(self):
+        from .assistant_ui import ConnectionDialog
         if self.dialog is None:self.dialog=ConnectionDialog(self)
         self.dialog.show(); self.dialog.raise_(); self.dialog.activateWindow()
 
@@ -291,88 +309,3 @@ def configure_startup_connection(window,arguments):
         if '--connect-claude' in arguments:
             path=register_claude()
             connection.note('Claude Desktop configured ('+path+'). Fully quit and restart Claude to load tools.')
-
-
-class ConnectionDialog(QDialog):
-    def __init__(self,connection):
-        super().__init__(connection.w); self.c=connection; self.setWindowTitle('AI Assistant — MCP Connection'); self.resize(640,540)
-        root=QVBoxLayout(self)
-        title=QLabel('Connect your AI assistant to Kinetic Cut'); set_ui_style(title, 'font-size:17px;font-weight:600'); root.addWidget(title)
-        intro=QLabel('Keep Kinetic Cut open and give editing instructions in Claude Desktop, Claude Code, Antigravity, Codex, or another MCP-compatible assistant.'); intro.setWordWrap(True); root.addWidget(intro)
-        status_row=QHBoxLayout(); self.status_icon=QLabel(); status_row.addWidget(self.status_icon)
-        self.status=QLabel(); self.status.setWordWrap(True); status_row.addWidget(self.status,1); root.addLayout(status_row)
-        self.address=QLabel(); self.address.setTextInteractionFlags(Qt.TextSelectableByMouse); root.addWidget(self.address)
-        
-        row=QGridLayout(); self.toggle=QPushButton(); self.toggle.clicked.connect(self.toggle_connection); row.addWidget(self.toggle,0,0)
-        install_ag=QPushButton('Connect to Antigravity'); install_ag.clicked.connect(self.install_antigravity); row.addWidget(install_ag,0,1)
-        install=QPushButton('Connect to Codex'); install.clicked.connect(self.install); row.addWidget(install,1,0)
-        install_claude=QPushButton('Connect to Claude Desktop'); install_claude.clicked.connect(self.install_claude); row.addWidget(install_claude,1,1)
-        root.addLayout(row)
-
-        copy_row=QGridLayout()
-        copy_ag=QPushButton('Copy Antigravity JSON'); copy_ag.clicked.connect(self.copy_antigravity); copy_row.addWidget(copy_ag,0,0)
-        copy_button=QPushButton('Copy Codex TOML'); copy_button.clicked.connect(self.copy_config); copy_row.addWidget(copy_button,0,1)
-        copy_claude=QPushButton('Copy Claude Desktop JSON'); copy_claude.clicked.connect(self.copy_claude); copy_row.addWidget(copy_claude,1,0)
-        copy_code=QPushButton('Copy Claude Code command'); copy_code.clicked.connect(self.copy_claude_code); copy_row.addWidget(copy_code,1,1)
-        root.addLayout(copy_row)
-
-        self.auto=QCheckBox('Enable this connection whenever Kinetic Cut opens'); self.auto.setChecked(connection.w.settings.get('assistant_enabled',False)); self.auto.toggled.connect(self.automatic); root.addWidget(self.auto)
-        guide=QLabel('1. Enable the connection above.\n2. Connect your desktop assistant, or copy its configuration. For Claude Code, paste the copied command into PowerShell, then check /mcp.\n3. Fully quit and restart Claude Desktop, or reload your other client, then ask it to inspect Kinetic Cut.\n\nStatus becomes verified after a real handshake or tool request.'); guide.setWordWrap(True); root.addWidget(guide)
-        privacy=QLabel('Local access only. Tools can edit the project and use editor controls; timeline edits are undoable. Preview images and project information requested by your assistant are shared with that assistant.'); privacy.setWordWrap(True); root.addWidget(privacy)
-        self.log=QPlainTextEdit(); self.log.setReadOnly(True); root.addWidget(self.log,1)
-        close=QPushButton('Close'); close.clicked.connect(self.close); root.addWidget(close,0,Qt.AlignRight)
-        connection.changed.connect(self.refresh); self.timer=QTimer(self); self.timer.timeout.connect(self.refresh); self.timer.start(1000); self.refresh()
-    def refresh(self):
-        c=self.c
-        from .icons import lucide_icon
-        self.status_icon.setPixmap(lucide_icon('connection-check','#58cf87',22).pixmap(22,22)); self.status_icon.setVisible(c.verified)
-        self.status.setText(c.status_text()); set_ui_style(self.status, 'color:@success' if c.verified else '')
-        c.refresh_button(); self.address.setText(c.server.url if c.server else f"http://127.0.0.1:{c.config['port']}/mcp")
-        self.toggle.setText('Disconnect' if c.server else 'Enable connection')
-        content='\n'.join(c.activity)
-        if self.log.toPlainText()!=content:self.log.setPlainText(content); self.log.verticalScrollBar().setValue(self.log.verticalScrollBar().maximum())
-    def toggle_connection(self):self.c.stop() if self.c.server else self.c.start()
-    def automatic(self,enabled):
-        from .config import save_settings
-        self.c.w.settings['assistant_enabled']=enabled; save_settings(self.c.w.settings)
-    def install_antigravity(self):
-        self.c.start()
-        if not self.c.server:return
-        try:
-            path=register_antigravity(); self.auto.setChecked(True)
-            self.c.note('Antigravity configuration saved. Reload MCP servers or restart Antigravity to load tools.')
-            QMessageBox.information(self,'MCP configured','Kinetic Cut was added to Antigravity!\n\nConfiguration written to:\n'+path+'\n\nTo use it:\n1. Reload MCP servers or restart Antigravity IDE.\n2. Ask the agent in Antigravity to inspect or edit your Kinetic Cut project!')
-        except Exception as error:QMessageBox.warning(self,'Connection setup',str(error))
-    def install(self):
-        self.c.start()
-        if not self.c.server:return
-        try:
-            path=register_codex(self.c.server.url,self.c.config['token']); self.auto.setChecked(True)
-            self.c.note('Codex configuration saved. Reload MCP servers or restart Codex to load the tools.')
-            QMessageBox.information(self,'MCP configured','Kinetic Cut was added to Codex.\n\nReload MCP servers or restart Codex, then ask it to inspect Kinetic Cut.\n\nConfiguration: '+path)
-        except Exception as error:QMessageBox.warning(self,'Connection setup',str(error))
-    def install_claude(self):
-        self.c.start()
-        if not self.c.server:return
-        try:
-            path=register_claude(); self.auto.setChecked(True)
-            self.c.note('Claude Desktop configuration saved. Fully quit and restart Claude Desktop to load tools.')
-            QMessageBox.information(self,'MCP configured','Kinetic Cut was added to Claude Desktop.\n\nFully quit Claude Desktop (including its tray icon) and reopen it, then enable Kinetic Cut in your chat tools. Keep the editor open.\n\nConfiguration: '+path)
-        except Exception as error:QMessageBox.warning(self,'Connection setup',str(error))
-    def copy_claude(self):
-        self.c.start()
-        if self.c.server:
-            QApplication.clipboard().setText(claude_snippet()); self.c.note('Claude Desktop MCP configuration copied.')
-    def copy_claude_code(self):
-        self.c.start()
-        if self.c.server:
-            QApplication.clipboard().setText(claude_code_command()); self.auto.setChecked(True)
-            self.c.note('Claude Code command copied. Paste into PowerShell, then use /mcp in Claude Code.')
-    def copy_antigravity(self):
-        self.c.start()
-        QApplication.clipboard().setText(antigravity_snippet())
-        self.c.note('Antigravity MCP configuration copied to clipboard.')
-    def copy_config(self):
-        self.c.start()
-        if self.c.server:
-            QApplication.clipboard().setText(codex_snippet(self.c.server.url,self.c.config['token'])); self.c.note('MCP configuration copied. Treat the local access token as private.')

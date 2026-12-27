@@ -77,7 +77,7 @@ class PoolRemovalTests(unittest.TestCase):
         with patch.object(self.w,'confirm_project_switch',return_value=True):
             self.assertTrue(self.w.load_project_path(str(path)))
         self.assertEqual(self.w.project_label.text(),'Named edit')
-        self.assertEqual(self.w.project.name,'Untitled Short')
+        self.assertEqual(self.w.project.name,'Named edit')      # never asks to save 'Untitled Short' again
         self.assertTrue(self.w.save_project());self.assertEqual(self.w.project_label.text(),'Named edit')
         with patch('kinetic_cut.ui.QMessageBox.critical'):
             self.assertFalse(self.w.load_project_path(str(path.parent/'missing.kcut')))
